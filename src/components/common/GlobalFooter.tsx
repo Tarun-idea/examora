@@ -74,7 +74,7 @@ export const GlobalFooter: React.FC<GlobalFooterProps> = ({ className = '' }) =>
               ExamFlow is a unified digital examination and automated programming
               evaluation platform engineered for academic integrity. Featuring a
               3-strike fullscreen proctoring lockdown, multi-language code
-              sandbox (C, C++, Python, Java, JavaScript, SQL), randomized
+              sandbox (C, C++, Python, JavaScript, TypeScript, SQL), randomized
               per-candidate papers, and bulk Section A–L merit certificate
               generation, ExamFlow streamlines assessment for faculty and students.
             </p>

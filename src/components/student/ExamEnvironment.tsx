@@ -19,11 +19,11 @@ import { examStore, ViolationEvent } from '../../services/examStore.ts';
 import {
   calculateRemainingSeconds,
   formatCountdownTimer,
-  evaluateProgrammingSubmission,
   TestCaseResult,
   ProgrammingLanguage,
-  PROGRAMMING_LANGUAGES,
   STARTER_CODE_TEMPLATES,
+  normalizeToNativeLanguage,
+  getLanguageDisplayLabel,
 } from '../../utils/examLogic.ts';
 import { formatQuestionPromptForDisplay } from '../../utils/questionPaperParser.ts';
 
@@ -66,9 +66,27 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
   const autoSubmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSubmittingRef = useRef<boolean>(false);
 
-  // Coding editor execution state
+  // Coding editor execution state (backed by real server compiler)
+  const [codeDraft, setCodeDraft] = useState<string>('');
+  const codeDraftRef = useRef<string>('');
+  const codeDraftQIdRef = useRef<string | null>(null);
+  const codeDraftDirtyRef = useRef<boolean>(false);
+  const draftFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [codeResults, setCodeResults] = useState<TestCaseResult[] | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [compilerLabel, setCompilerLabel] = useState<string | null>(null);
+  const [isCompilingCode, setIsCompilingCode] = useState<boolean>(false);
+  const [showCustomInput, setShowCustomInput] = useState<boolean>(false);
+  const [customStdin, setCustomStdin] = useState<string>('');
+  const [customRunOutput, setCustomRunOutput] = useState<{
+    compiled: boolean;
+    compilerLabel: string;
+    stdout: string;
+    stderr: string;
+    exitCode: number | null;
+    timedOut: boolean;
+    executionTimeMs: number;
+  } | null>(null);
 
   const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
     calculateRemainingSeconds(
@@ -137,15 +155,40 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
     }
   }, []);
 
+  const flushCodeDraft = useCallback(() => {
+    if (draftFlushTimerRef.current) {
+      clearTimeout(draftFlushTimerRef.current);
+      draftFlushTimerRef.current = null;
+    }
+    const qId = codeDraftQIdRef.current;
+    if (!qId || !codeDraftDirtyRef.current) return;
+    codeDraftDirtyRef.current = false;
+    const q = examStore.getState().questions.find((item) => item.id === qId);
+    const fixedLang = normalizeToNativeLanguage(q?.programmingLanguage);
+    examStore.saveStudentAnswer(attempt.id, qId, {
+      codeText: codeDraftRef.current,
+      codeLanguage: fixedLang,
+    });
+    setLastAutosavedAt(
+      new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    );
+  }, [attempt.id]);
+
   const handleSaveAndExit = useCallback(() => {
+    flushCodeDraft();
     releaseFullscreenAndKeyboardLock();
     onExit();
-  }, [releaseFullscreenAndKeyboardLock, onExit]);
+  }, [flushCodeDraft, releaseFullscreenAndKeyboardLock, onExit]);
 
   const handleFinalSubmit = useCallback(async () => {
     if (isSubmittingRef.current) return;
     isSubmittingRef.current = true;
     setIsSubmitting(true);
+    flushCodeDraft();
     if (autoSubmitTimerRef.current) {
       clearTimeout(autoSubmitTimerRef.current);
       autoSubmitTimerRef.current = null;
@@ -164,7 +207,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
       isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
-  }, [attempt.id, onViewResults, onExit, releaseFullscreenAndKeyboardLock]);
+  }, [attempt.id, flushCodeDraft, onViewResults, onExit, releaseFullscreenAndKeyboardLock]);
 
   // Trigger a strict violation record + modal + 3-strike check
   const triggerStrictViolation = useCallback(
@@ -293,16 +336,15 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
           const end = target.selectionEnd ?? 0;
           const val = target.value;
           const nextVal = val.substring(0, start) + '  ' + val.substring(end);
-          const q = examStore
-            .getState()
-            .questions.find(
-              (item) => item.id === attempt.questionOrder[currentIndex]
-            );
-          if (q) {
-            examStore.saveStudentAnswer(attempt.id, q.id, {
-              codeText: nextVal,
-            });
+          codeDraftRef.current = nextVal;
+          codeDraftDirtyRef.current = true;
+          setCodeDraft(nextVal);
+          if (draftFlushTimerRef.current) {
+            clearTimeout(draftFlushTimerRef.current);
           }
+          draftFlushTimerRef.current = setTimeout(() => {
+            flushCodeDraft();
+          }, 250);
           requestAnimationFrame(() => {
             target.selectionStart = target.selectionEnd = start + 2;
           });
@@ -321,7 +363,8 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
       const isEscapeKey = key === 'Escape' || key === 'Esc';
       const isMetaOrOsKey =
         key === 'Meta' || key === 'OS' || key === 'ContextMenu' || e.metaKey;
-      const isAltCombo = e.altKey || key === 'Alt';
+      const isAltGraph = e.getModifierState?.('AltGraph') || false;
+      const isAltCombo = !isAltGraph && (e.altKey || key === 'Alt');
       const isPrintScreen = key === 'PrintScreen';
       const isRestrictedCtrlCombo =
         e.ctrlKey &&
@@ -460,6 +503,37 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
     ? attempt.answers[currentQuestion.id]
     : undefined;
 
+  // Sync local codeDraft whenever the active programming question changes
+  useEffect(() => {
+    if (!currentQuestion || currentQuestion.type !== 'programming') {
+      codeDraftQIdRef.current = null;
+      codeDraftDirtyRef.current = false;
+      return;
+    }
+    if (codeDraftQIdRef.current !== currentQuestion.id) {
+      const fixedLang = normalizeToNativeLanguage(
+        currentQuestion.programmingLanguage
+      );
+      const initialCode =
+        attempt.answers[currentQuestion.id]?.codeText ??
+        currentQuestion.starterCode ??
+        STARTER_CODE_TEMPLATES[fixedLang] ??
+        '';
+      codeDraftQIdRef.current = currentQuestion.id;
+      codeDraftRef.current = initialCode;
+      codeDraftDirtyRef.current = false;
+      setCodeDraft(initialCode);
+    }
+  }, [currentQuestion, attempt.answers]);
+
+  useEffect(() => {
+    return () => {
+      if (draftFlushTimerRef.current) {
+        clearTimeout(draftFlushTimerRef.current);
+      }
+    };
+  }, []);
+
   const updateAnswer = (patch: Record<string, any>) => {
     if (!currentQuestion) return;
     examStore.saveStudentAnswer(attempt.id, currentQuestion.id, patch);
@@ -472,28 +546,114 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
     );
   };
 
-  const handleRunCodeSandbox = () => {
-    if (!currentQuestion || currentQuestion.type !== 'programming') return;
-    const code =
-      currentAnswer?.codeText ?? currentQuestion.starterCode ?? '';
-    const lang =
-      currentAnswer?.codeLanguage ??
-      currentQuestion.programmingLanguage ??
-      'python';
-    const res = evaluateProgrammingSubmission(
-      code,
-      lang,
-      currentQuestion.testCases || [],
-      currentQuestion.marks
+  const resetLocalCompilerView = useCallback(() => {
+    flushCodeDraft();
+    setCodeResults(null);
+    setCodeError(null);
+    setCompilerLabel(null);
+    setCustomRunOutput(null);
+  }, [flushCodeDraft]);
+
+  const handleRunCodeSandbox = async () => {
+    if (!currentQuestion || currentQuestion.type !== 'programming' || isCompilingCode) {
+      return;
+    }
+    flushCodeDraft();
+    const lang: ProgrammingLanguage = normalizeToNativeLanguage(
+      currentQuestion.programmingLanguage
     );
-    setCodeResults(res.results);
-    setCodeError(res.compilationError || null);
-    updateAnswer({
-      codeText: code,
-      codeLanguage: lang,
-      testCaseResults: res.results,
-      awardedMarks: res.awardedMarks,
-    });
+    const code =
+      codeDraftQIdRef.current === currentQuestion.id
+        ? codeDraftRef.current
+        : currentAnswer?.codeText ??
+          currentQuestion.starterCode ??
+          STARTER_CODE_TEMPLATES[lang] ??
+          '';
+
+    setIsCompilingCode(true);
+    setCodeError(null);
+    setCustomRunOutput(null);
+    try {
+      const res = await examStore.runCodeTestCases({
+        code,
+        language: lang,
+        questionId: currentQuestion.id,
+        testCases: currentQuestion.testCases || [],
+        maxMarks: currentQuestion.marks,
+      });
+      setCompilerLabel(res.compilerLabel);
+      if (!res.ok) {
+        setCodeError(
+          res.compilationError ||
+            res.error ||
+            'Could not reach the compiler server. Please try again.'
+        );
+        return;
+      }
+      setCodeResults(res.results);
+      setCodeError(res.compilationError || null);
+      updateAnswer({
+        codeText: code,
+        codeLanguage: lang,
+        testCaseResults: res.results,
+        awardedMarks: res.awardedMarks,
+      });
+    } catch {
+      setCodeError('Could not reach the compiler server. Please try again.');
+    } finally {
+      setIsCompilingCode(false);
+    }
+  };
+
+  const handleRunCustomInput = async () => {
+    if (!currentQuestion || currentQuestion.type !== 'programming' || isCompilingCode) {
+      return;
+    }
+    flushCodeDraft();
+    const lang: ProgrammingLanguage = normalizeToNativeLanguage(
+      currentQuestion.programmingLanguage
+    );
+    const code =
+      codeDraftQIdRef.current === currentQuestion.id
+        ? codeDraftRef.current
+        : currentAnswer?.codeText ??
+          currentQuestion.starterCode ??
+          STARTER_CODE_TEMPLATES[lang] ??
+          '';
+
+    setIsCompilingCode(true);
+    setCodeError(null);
+    try {
+      const res = await examStore.runCodeCustomInput({
+        code,
+        language: lang,
+        questionId: currentQuestion.id,
+        customInput: customStdin,
+      });
+      setCompilerLabel(res.compilerLabel);
+      setCustomRunOutput({
+        compiled: res.compiled,
+        compilerLabel: res.compilerLabel,
+        stdout: res.stdout,
+        stderr: res.stderr,
+        exitCode: res.exitCode,
+        timedOut: res.timedOut,
+        executionTimeMs: res.executionTimeMs,
+      });
+      if (res.compilationError) {
+        setCodeError(res.compilationError);
+      } else if (!res.ok && res.error) {
+        setCodeError(res.error);
+      }
+      updateAnswer({
+        codeText: code,
+        codeLanguage: lang,
+      });
+    } catch {
+      setCodeError('Could not reach the compiler server. Please try again.');
+    } finally {
+      setIsCompilingCode(false);
+    }
   };
 
   const isQuestionAnswered = (qId: string) => {
@@ -507,10 +667,8 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
       const code = (ans.codeText || '').trim();
       if (!code) return false;
       const starter = (q.starterCode || '').trim();
-      const langStarter = (
-        STARTER_CODE_TEMPLATES[ans.codeLanguage || q.programmingLanguage || 'python'] ||
-        ''
-      ).trim();
+      const fixedLang = normalizeToNativeLanguage(q.programmingLanguage);
+      const langStarter = (STARTER_CODE_TEMPLATES[fixedLang] || '').trim();
       return code !== starter && code !== langStarter;
     }
     return Boolean(
@@ -762,7 +920,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                       updateAnswer({ descriptiveText: e.target.value })
                     }
                     placeholder="Type your comprehensive response here (autosaved immediately)..."
-                    className="w-full p-4 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none leading-relaxed"
+                    className="w-full p-4 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none leading-relaxed select-text"
                   />
                 </div>
               )}
@@ -812,10 +970,9 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                                 .length
                             }{' '}
                             Sample ·{' '}
-                            {
+                            {currentQuestion.hiddenTestCaseCount ??
                               currentQuestion.testCases.filter((t) => t.isHidden)
-                                .length
-                            }{' '}
+                                .length}{' '}
                             Hidden Evaluation Case(s)
                           </span>
                         </div>
@@ -855,115 +1012,219 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                     <div className="px-4 py-2.5 bg-[#0F1B38] border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2">
                         <Code2 className="w-4 h-4 text-sky-400" />
-                        <select
-                          aria-label="Select Programming Language"
-                          value={
-                            currentAnswer?.codeLanguage ||
-                            currentQuestion.programmingLanguage ||
-                            'python'
-                          }
-                          onChange={(e) => {
-                            const nextLang = e.target
-                              .value as ProgrammingLanguage;
-                            const existingCode = (
-                              currentAnswer?.codeText ??
-                              currentQuestion.starterCode ??
-                              ''
-                            ).trim();
-                            const isDefaultTemplate =
-                              !existingCode ||
-                              existingCode ===
-                                (currentQuestion.starterCode || '').trim() ||
-                              Object.values(STARTER_CODE_TEMPLATES).some(
-                                (tpl) => tpl.trim() === existingCode
-                              );
-                            setCodeError(null);
-                            updateAnswer({
-                              codeLanguage: nextLang,
-                              ...(isDefaultTemplate
-                                ? {
-                                    codeText:
-                                      nextLang ===
-                                        currentQuestion.programmingLanguage &&
-                                      currentQuestion.starterCode
-                                        ? currentQuestion.starterCode
-                                        : STARTER_CODE_TEMPLATES[nextLang],
-                                  }
-                                : {}),
-                            });
-                          }}
-                          className="bg-slate-900 text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-slate-700"
+                        <div
+                          data-testid="locked-language-badge"
+                          aria-label="Fixed Programming Language"
+                          className="inline-flex items-center gap-1.5 bg-slate-900 text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-slate-700"
                         >
-                          {PROGRAMMING_LANGUAGES.map((lang) => (
-                            <option key={lang.id} value={lang.id}>
-                              {lang.label}
-                            </option>
-                          ))}
-                        </select>
+                          <Lock className="w-3.5 h-3.5 text-amber-400" />
+                          <span>
+                            {getLanguageDisplayLabel(
+                              currentQuestion.programmingLanguage
+                            )}
+                          </span>
+                          <span className="text-[10px] font-semibold text-amber-300 uppercase tracking-wider">
+                            · Fixed
+                          </span>
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => {
-                            const activeLang =
-                              currentAnswer?.codeLanguage ||
-                              currentQuestion.programmingLanguage ||
-                              'python';
+                            setShowCustomInput((v) => !v);
+                          }}
+                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer border ${
+                            showCustomInput
+                              ? 'bg-sky-500/20 border-sky-400/50 text-sky-300'
+                              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          Custom Input
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isCompilingCode}
+                          onClick={() => {
+                            const activeLang = normalizeToNativeLanguage(
+                              currentQuestion.programmingLanguage
+                            );
+                            const resetCode =
+                              currentQuestion.starterCode ||
+                              STARTER_CODE_TEMPLATES[activeLang];
+                            codeDraftQIdRef.current = currentQuestion.id;
+                            codeDraftRef.current = resetCode;
+                            codeDraftDirtyRef.current = false;
+                            setCodeDraft(resetCode);
                             setCodeError(null);
+                            setCustomRunOutput(null);
                             updateAnswer({
-                              codeText:
-                                activeLang ===
-                                  currentQuestion.programmingLanguage &&
-                                currentQuestion.starterCode
-                                  ? currentQuestion.starterCode
-                                  : STARTER_CODE_TEMPLATES[activeLang],
+                              codeLanguage: activeLang,
+                              codeText: resetCode,
                             });
                           }}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 text-xs font-semibold cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           Reset
                         </button>
                         <button
                           type="button"
-                          onClick={handleRunCodeSandbox}
-                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+                          disabled={isCompilingCode}
+                          onClick={() => void handleRunCodeSandbox()}
+                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                         >
                           <Play className="w-3.5 h-3.5 fill-white" />
-                          Run Code &amp; Test Cases
+                          {isCompilingCode
+                            ? 'Compiling & Running...'
+                            : 'Compile & Run Tests'}
                         </button>
                       </div>
                     </div>
 
                     <textarea
-                      rows={10}
+                      rows={12}
+                      spellCheck={false}
                       aria-label="Source Code Editor"
                       value={
-                        currentAnswer?.codeText ??
-                        currentQuestion.starterCode ??
-                        ''
+                        codeDraftQIdRef.current === currentQuestion.id
+                          ? codeDraft
+                          : currentAnswer?.codeText ??
+                            currentQuestion.starterCode ??
+                            ''
                       }
                       onChange={(e) => {
+                        const nextVal = e.target.value;
                         if (codeError) setCodeError(null);
-                        updateAnswer({ codeText: e.target.value });
+                        codeDraftQIdRef.current = currentQuestion.id;
+                        codeDraftRef.current = nextVal;
+                        codeDraftDirtyRef.current = true;
+                        setCodeDraft(nextVal);
+                        if (draftFlushTimerRef.current) {
+                          clearTimeout(draftFlushTimerRef.current);
+                        }
+                        draftFlushTimerRef.current = setTimeout(() => {
+                          flushCodeDraft();
+                        }, 250);
                       }}
-                      className="w-full p-4 bg-[#070E22] text-emerald-400 font-mono text-xs sm:text-sm focus:outline-none leading-relaxed"
+                      className="w-full p-4 bg-[#070E22] text-emerald-400 font-mono text-xs sm:text-sm focus:outline-none leading-relaxed select-text"
                     />
+
+                    {/* Optional Custom Stdin Runner Drawer */}
+                    {showCustomInput && (
+                      <div className="p-4 bg-[#0B1530] border-t border-slate-800 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                            Custom Input (stdin)
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isCompilingCode}
+                            onClick={() => void handleRunCustomInput()}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                          >
+                            <Play className="w-3 h-3 fill-white" />
+                            {isCompilingCode ? 'Running...' : 'Run Custom Input'}
+                          </button>
+                        </div>
+                        <textarea
+                          rows={3}
+                          spellCheck={false}
+                          value={customStdin}
+                          onChange={(e) => setCustomStdin(e.target.value)}
+                          placeholder="Enter test input exactly as your program reads from stdin (e.g. 10 20)..."
+                          className="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-sky-400 select-text"
+                        />
+                      </div>
+                    )}
                   </div>
 
-                  {/* Test Case Execution Output Panel */}
-                  {(codeResults || currentAnswer?.testCaseResults) && (
-                    <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-sky-300">
-                          Sandbox Test Case Execution Results
-                        </span>
-                        {codeError && (
-                          <span className="text-red-400 font-mono">
-                            {codeError}
+                  {/* Active Compilation Indicator */}
+                  {isCompilingCode && (
+                    <div className="p-4 rounded-2xl bg-slate-900 border border-sky-500/40 text-sky-200 text-xs font-mono flex items-center gap-3">
+                      <span className="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse shrink-0" />
+                      <span>Compiling &amp; executing code on server...</span>
+                    </div>
+                  )}
+
+                  {/* Compiler / Runtime Error Console */}
+                  {!isCompilingCode && codeError && (
+                    <div className="p-4 rounded-2xl bg-red-950/90 border border-red-500/50 text-red-100 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-bold text-red-300">
+                        <span>Compilation / Runtime Error</span>
+                        {compilerLabel && (
+                          <span className="font-mono text-[11px] text-red-200/80">
+                            {compilerLabel}
                           </span>
                         )}
+                      </div>
+                      <pre className="text-xs font-mono whitespace-pre-wrap break-words bg-black/40 p-3 rounded-xl border border-red-500/30 text-red-200 max-h-56 overflow-auto select-text">
+                        {codeError}
+                      </pre>
+                    </div>
+                  )}
+
+                  {/* Custom Input Execution Console */}
+                  {!isCompilingCode && customRunOutput && (
+                    <div className="p-4 rounded-2xl bg-slate-900 text-white border border-slate-700 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-sky-300">
+                          Custom Input Output ({customRunOutput.compilerLabel})
+                        </span>
+                        <span
+                          className={`font-mono font-bold ${
+                            customRunOutput.compiled &&
+                            customRunOutput.exitCode === 0 &&
+                            !customRunOutput.timedOut
+                              ? 'text-emerald-400'
+                              : 'text-red-400'
+                          }`}
+                        >
+                          {customRunOutput.timedOut
+                            ? 'TIME LIMIT EXCEEDED'
+                            : customRunOutput.compiled
+                            ? `Exit Code ${customRunOutput.exitCode ?? 0} · ${customRunOutput.executionTimeMs}ms`
+                            : 'COMPILATION FAILED'}
+                        </span>
+                      </div>
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">
+                          Standard Output (stdout)
+                        </div>
+                        <pre className="p-3 rounded-xl bg-black/50 border border-slate-800 text-emerald-300 font-mono text-xs whitespace-pre-wrap break-words max-h-48 overflow-auto select-text">
+                          {customRunOutput.stdout || '(no output)'}
+                        </pre>
+                      </div>
+                      {customRunOutput.stderr && !codeError && (
+                        <div>
+                          <div className="text-[10px] uppercase tracking-wider text-red-400 font-bold mb-1">
+                            Standard Error (stderr)
+                          </div>
+                          <pre className="p-3 rounded-xl bg-red-950/40 border border-red-500/30 text-red-200 font-mono text-xs whitespace-pre-wrap break-words max-h-40 overflow-auto select-text">
+                            {customRunOutput.stderr}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Test Case Execution Output Panel */}
+                  {!isCompilingCode && (codeResults || currentAnswer?.testCaseResults) && (
+                    <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-sky-300">
+                          Compiler Test Case Results
+                          {compilerLabel ? ` · ${compilerLabel}` : ''}
+                        </span>
+                        <span className="font-mono font-bold text-emerald-300">
+                          {(codeResults || currentAnswer?.testCaseResults || []).filter(
+                            (r) => r.passed
+                          ).length}{' '}
+                          /{' '}
+                          {(codeResults || currentAnswer?.testCaseResults || []).length}{' '}
+                          Passed
+                        </span>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                         {(codeResults || currentAnswer?.testCaseResults || []).map(
@@ -982,18 +1243,31 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                                     ? `Hidden Case #${idx + 1}`
                                     : `Sample Case #${idx + 1}`}
                                 </span>
-                                <span>{tc.passed ? 'PASSED' : 'FAILED'}</span>
+                                <span>
+                                  {tc.passed ? 'PASSED' : 'FAILED'}
+                                  {tc.executionTimeMs > 0
+                                    ? ` (${tc.executionTimeMs}ms)`
+                                    : ''}
+                                </span>
                               </div>
-                              {!tc.isHidden && (
+                              {!tc.isHidden ? (
                                 <>
-                                  <div className="text-[11px] opacity-80 whitespace-pre-wrap">
+                                  <div className="text-[11px] opacity-80 whitespace-pre-wrap break-words">
                                     Input: {tc.input}
                                   </div>
-                                  <div className="text-[11px] whitespace-pre-wrap">
-                                    Expected: {tc.expectedOutput} | Actual:{' '}
-                                    {tc.actualOutput || '(empty)'}
+                                  <div className="text-[11px] whitespace-pre-wrap break-words mt-0.5">
+                                    Expected: {tc.expectedOutput}
+                                  </div>
+                                  <div className="text-[11px] whitespace-pre-wrap break-words mt-0.5">
+                                    Actual: {tc.actualOutput || '(empty)'}
                                   </div>
                                 </>
+                              ) : (
+                                <div className="text-[11px] opacity-80">
+                                  {tc.passed
+                                    ? 'Hidden test case passed on server.'
+                                    : 'Hidden test case failed on server.'}
+                                </div>
                               )}
                             </div>
                           )
@@ -1035,7 +1309,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
               type="button"
               disabled={currentIndex === 0}
               onClick={() => {
-                setCodeResults(null);
+                resetLocalCompilerView();
                 setCurrentIndex((i) => Math.max(0, i - 1));
               }}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
@@ -1052,7 +1326,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setCodeResults(null);
+                  resetLocalCompilerView();
                   setCurrentIndex((i) =>
                     Math.min(orderedQuestions.length - 1, i + 1)
                   );
@@ -1098,7 +1372,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                     key={q.id}
                     type="button"
                     onClick={() => {
-                      setCodeResults(null);
+                      resetLocalCompilerView();
                       setCurrentIndex(idx);
                     }}
                     className={`h-11 rounded-xl font-mono text-xs font-extrabold transition-all cursor-pointer ${

@@ -15,26 +15,40 @@
       "description": "User profile containing role, email, and metadata",
       "type": "object",
       "properties": {
-        "uid": { "type": "string" },
+        "uid": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 100 },
         "email": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["admin", "student"] },
         "department": { "type": "string", "maxLength": 100 },
         "year": { "type": "string", "maxLength": 20 },
         "isActive": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["uid", "name", "email", "role", "isActive"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-managed administrator role registry for RBAC lookups",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin"] }
+      },
+      "required": ["email", "role"]
     }
   },
   "firestore": {
     "/examflow_sync/{docId}": {
       "schema": "SyncState",
-      "description": "Synchronized ExamFlow live state document for cross-device student login and exam management"
+      "description": "Admin-restricted synchronized ExamFlow state snapshot"
     },
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profiles for admins and students"
+      "description": "User profiles scoped to owner or verified administrator"
+    },
+    "/admins/{adminId}": {
+      "schema": "AdminRecord",
+      "description": "Read-only administrator allowlist used for RBAC verification"
     }
   }
 }

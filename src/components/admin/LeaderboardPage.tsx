@@ -8,6 +8,7 @@ import {
   Crown,
   TrendingUp,
   ArrowUpDown,
+  Trash2,
 } from 'lucide-react';
 import { examStore } from '../../services/examStore.ts';
 
@@ -27,6 +28,10 @@ export const LeaderboardPage: React.FC = () => {
   >('overall');
   const [sortOrder, setSortOrder] =
     useState<LeaderboardSortOrder>('score-desc');
+  const [confirmDeleteAttemptId, setConfirmDeleteAttemptId] = useState<
+    string | null
+  >(null);
+  const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
 
   const filteredAttempts = [...state.attempts]
     .filter((a) => (selectedExamId === 'ALL' ? true : a.examId === selectedExamId))
@@ -213,6 +218,19 @@ export const LeaderboardPage: React.FC = () => {
               </div>
             </div>
 
+            {deleteNotice && (
+              <div className="px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-semibold flex items-center justify-between gap-2">
+                <span>{deleteNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setDeleteNotice(null)}
+                  className="text-emerald-200 hover:text-white text-[11px] font-bold cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             {/* Leaderboard Table */}
             <div className="rounded-2xl bg-[#11153A] border border-purple-500/25 overflow-hidden">
               <div className="overflow-x-auto">
@@ -227,6 +245,7 @@ export const LeaderboardPage: React.FC = () => {
                       <th className="py-3.5 px-4">Accuracy</th>
                       <th className="py-3.5 px-4">Outcome</th>
                       <th className="py-3.5 px-4">Publication</th>
+                      <th className="py-3.5 px-4 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-purple-500/15 text-xs">
@@ -305,13 +324,51 @@ export const LeaderboardPage: React.FC = () => {
                               </button>
                             )}
                           </td>
+                          <td className="py-4 px-4 text-right whitespace-nowrap">
+                            {confirmDeleteAttemptId === att.id ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const ok = examStore.deleteAttempt(att.id);
+                                    setConfirmDeleteAttemptId(null);
+                                    if (ok) {
+                                      setDeleteNotice(
+                                        `Deleted result record for ${att.studentName} (${att.examTitle}).`
+                                      );
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteAttemptId(null)}
+                                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-bold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`Delete result for ${att.studentName}`}
+                                onClick={() => setConfirmDeleteAttemptId(att.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-[11px] font-bold cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Delete
+                              </button>
+                            )}
+                          </td>
                         </tr>
                         );
                       })
                     ) : (
                       <tr>
                         <td
-                          colSpan={8}
+                          colSpan={9}
                           className="py-10 text-center text-xs text-slate-400"
                         >
                           No examination attempts recorded yet. Rankings populate

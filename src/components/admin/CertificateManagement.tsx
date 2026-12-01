@@ -14,6 +14,7 @@ import {
   Filter,
   FolderDown,
   QrCode,
+  Trash2,
 } from 'lucide-react';
 import {
   examStore,
@@ -106,12 +107,20 @@ export const CertificateManagement: React.FC = () => {
     current: number;
     total: number;
   } | null>(null);
+  const [pendingDeleteCertId, setPendingDeleteCertId] = useState<string | null>(
+    null
+  );
+  const [, setSyncTick] = useState<number>(0);
 
-  // Auto-ensure every passed student attempt has an official CertificateRecord issued
+  useEffect(() => {
+    return examStore.subscribe(() => setSyncTick((t) => t + 1));
+  }, []);
+
+  // Auto-ensure every passed student attempt has an official CertificateRecord issued (unless revoked by admin)
   useEffect(() => {
     const current = examStore.getState();
     for (const att of current.attempts) {
-      if (att.passed) {
+      if (att.passed && !examStore.isCertificateRevoked(att.id)) {
         const exists = current.certificates.some((c) => c.attemptId === att.id);
         if (!exists) {
           examStore.ensureCertificateIssued(att, true);
@@ -188,9 +197,9 @@ export const CertificateManagement: React.FC = () => {
       certMap.set(cert.id, { cert, section });
     }
 
-    // Also include any passed attempt that hasn't been synced into state.certificates yet
+    // Also include any passed attempt that hasn't been synced into state.certificates yet (unless revoked by admin)
     for (const att of state.attempts) {
-      if (!att.passed) continue;
+      if (!att.passed || examStore.isCertificateRevoked(att.id)) continue;
       const alreadyHasCert = Array.from(certMap.values()).some(
         (item) => item.cert.attemptId === att.id
       );
@@ -415,10 +424,10 @@ export const CertificateManagement: React.FC = () => {
       accentTheme,
     });
 
-    // Ensure every student who passed an examination automatically has their certificate issued, updated, and attached to their result
+    // Ensure every student who passed an examination automatically has their certificate issued (unless deleted/revoked by admin)
     const latestState = examStore.getState();
     for (const att of latestState.attempts) {
-      if (att.passed) {
+      if (att.passed && !examStore.isCertificateRevoked(att.id)) {
         const cert = examStore.ensureCertificateIssued(att, true);
         if (defaultRemarks.trim()) {
           examStore.updateCertificateRecord(cert.id, {
@@ -1299,23 +1308,65 @@ export const CertificateManagement: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            downloadCertificateRecord(
-                              currentTemplateConfig,
-                              cert,
-                              section
-                            );
-                            setBannerMessage(
-                              `Downloaded certificate with scannable QR code for ${cert.studentName} (${section})!`
-                            );
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:from-[#8B5CF6] hover:to-[#6366F1] text-white text-xs font-bold cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          Download Certificate
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              downloadCertificateRecord(
+                                currentTemplateConfig,
+                                cert,
+                                section
+                              );
+                              setBannerMessage(
+                                `Downloaded certificate with scannable QR code for ${cert.studentName} (${section})!`
+                              );
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:from-[#8B5CF6] hover:to-[#6366F1] text-white text-xs font-bold cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Download Certificate
+                          </button>
+
+                          {pendingDeleteCertId === cert.id ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const ok = examStore.deleteCertificate(
+                                    cert.id,
+                                    cert.attemptId
+                                  );
+                                  setPendingDeleteCertId(null);
+                                  if (ok) {
+                                    setBannerMessage(
+                                      `Deleted certificate ${cert.certificateNumber} for ${cert.studentName}.`
+                                    );
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteCertId(null)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-[11px] font-bold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Delete certificate ${cert.certificateNumber}`}
+                              onClick={() => setPendingDeleteCertId(cert.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-bold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

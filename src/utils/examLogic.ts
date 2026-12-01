@@ -16,28 +16,106 @@ export const PROGRAMMING_LANGUAGES: {
   shortLabel: string;
 }[] = [
   { id: 'python', label: 'Python 3 (3.11)', shortLabel: 'Python' },
-  { id: 'c', label: 'C (GCC 13 Standard)', shortLabel: 'C' },
-  { id: 'cpp', label: 'C++ (G++ 20 Standard)', shortLabel: 'C++' },
+  { id: 'c', label: 'C (GCC · C23 Standard)', shortLabel: 'C' },
+  { id: 'cpp', label: 'C++ (G++ · C++23 Standard)', shortLabel: 'C++' },
   { id: 'java', label: 'Java (OpenJDK 21)', shortLabel: 'Java' },
-  { id: 'javascript', label: 'JavaScript (Node.js)', shortLabel: 'JavaScript' },
-  { id: 'typescript', label: 'TypeScript (5.x)', shortLabel: 'TypeScript' },
+  { id: 'javascript', label: 'JavaScript (Node.js 22)', shortLabel: 'JavaScript' },
+  { id: 'typescript', label: 'TypeScript (Native)', shortLabel: 'TypeScript' },
   { id: 'csharp', label: 'C# (.NET 8)', shortLabel: 'C#' },
   { id: 'go', label: 'Go (Golang 1.22)', shortLabel: 'Go' },
   { id: 'rust', label: 'Rust (Edition 2021)', shortLabel: 'Rust' },
-  { id: 'sql', label: 'SQL (PostgreSQL / ANSI)', shortLabel: 'SQL' },
+  { id: 'sql', label: 'SQL (SQLite Native)', shortLabel: 'SQL' },
 ];
 
+/**
+ * Real server-installed native compilers & runtimes verified for live compilation,
+ * custom stdin execution, and authoritative test-case grading.
+ */
+export const NATIVE_COMPILER_LANGUAGES: {
+  id: ProgrammingLanguage;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { id: 'c', label: 'C (GCC · C23 Native)', shortLabel: 'C' },
+  { id: 'cpp', label: 'C++ (G++ · C++23 Native)', shortLabel: 'C++' },
+  { id: 'python', label: 'Python 3 (3.11 Native)', shortLabel: 'Python 3' },
+  { id: 'javascript', label: 'JavaScript (Node.js 22)', shortLabel: 'JavaScript' },
+  { id: 'typescript', label: 'TypeScript (Native)', shortLabel: 'TypeScript' },
+  { id: 'sql', label: 'SQL (SQLite Native)', shortLabel: 'SQL' },
+];
+
+export const NATIVE_COMPILER_IDS = new Set<ProgrammingLanguage>(
+  NATIVE_COMPILER_LANGUAGES.map((l) => l.id)
+);
+
+export function applyLiveCompilerMetadata(
+  compilers?: Array<{ id?: string; label?: string; shortLabel?: string }>
+): boolean {
+  if (!Array.isArray(compilers) || compilers.length === 0) return false;
+  let changed = false;
+  for (const item of compilers) {
+    const id = String(item?.id || '').trim().toLowerCase() as ProgrammingLanguage;
+    const nextLabel = String(item?.label || '').trim();
+    if (!id || !nextLabel || !NATIVE_COMPILER_IDS.has(id)) continue;
+    const entry = NATIVE_COMPILER_LANGUAGES.find((l) => l.id === id);
+    if (entry && entry.label !== nextLabel) {
+      entry.label = nextLabel;
+      changed = true;
+    }
+    const progEntry = PROGRAMMING_LANGUAGES.find((l) => l.id === id);
+    if (progEntry && progEntry.label !== nextLabel) {
+      progEntry.label = nextLabel;
+    }
+  }
+  return changed;
+}
+
+const LANGUAGE_ALIASES: Record<string, ProgrammingLanguage> = {
+  'c++': 'cpp',
+  cxx: 'cpp',
+  'g++': 'cpp',
+  gcc: 'c',
+  py: 'python',
+  python3: 'python',
+  js: 'javascript',
+  node: 'javascript',
+  nodejs: 'javascript',
+  ts: 'typescript',
+  sqlite: 'sql',
+  sqlite3: 'sql',
+  mysql: 'sql',
+  postgres: 'sql',
+  postgresql: 'sql',
+};
+
+export function normalizeToNativeLanguage(
+  lang?: string | null
+): ProgrammingLanguage {
+  const raw = String(lang || 'c').trim().toLowerCase();
+  const mapped = (LANGUAGE_ALIASES[raw] || raw) as ProgrammingLanguage;
+  return NATIVE_COMPILER_IDS.has(mapped) ? mapped : 'c';
+}
+
+export function getLanguageDisplayLabel(lang?: string | null): string {
+  const safe = normalizeToNativeLanguage(lang);
+  return (
+    NATIVE_COMPILER_LANGUAGES.find((l) => l.id === safe)?.label ||
+    PROGRAMMING_LANGUAGES.find((l) => l.id === safe)?.label ||
+    safe.toUpperCase()
+  );
+}
+
 export const STARTER_CODE_TEMPLATES: Record<ProgrammingLanguage, string> = {
-  python: `# Read input from standard input (stdin) and print the result\nimport sys\n\ndef solve():\n    # TODO: Read input and implement your solution here\n    pass\n\nif __name__ == "__main__":\n    solve()`,
-  c: `#include <stdio.h>\n\nint main() {\n    // TODO: Declare variables, read from standard input (scanf),\n    // and print the computed output (printf)\n    \n    return 0;\n}`,
-  cpp: `#include <iostream>\nusing namespace std;\n\nint main() {\n    // TODO: Read from standard input (cin) and print the result (cout)\n    \n    return 0;\n}`,
+  python: `# Read input from stdin and print the result\nimport sys\n\ndef solve():\n    # Write your Python solution here\n    pass\n\nif __name__ == "__main__":\n    solve()`,
+  c: `#include <stdio.h>\n\nint main() {\n    // Write your C solution here\n    \n    return 0;\n}`,
+  cpp: `#include <iostream>\nusing namespace std;\n\nint main() {\n    // Write your C++ solution here\n    \n    return 0;\n}`,
   java: `import java.util.Scanner;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // TODO: Read input using Scanner and print the output\n        \n    }\n}`,
   javascript: `// Read from INPUT string and log output using console.log()\nconst lines = INPUT.trim().split(/\\s+/);\n// TODO: Implement your solution here\n`,
   typescript: `// Read from INPUT string and log output using console.log()\nconst lines: string[] = INPUT.trim().split(/\\s+/);\n// TODO: Implement your solution here\n`,
   csharp: `using System;\n\nclass Program {\n    static void Main() {\n        // TODO: Read input from Console.ReadLine() and print result\n        \n    }\n}`,
   go: `package main\nimport "fmt"\n\nfunc main() {\n    // TODO: Read input using fmt.Scan and print output using fmt.Println\n    \n}`,
   rust: `use std::io;\n\nfn main() {\n    // TODO: Read from standard input and print result\n    \n}`,
-  sql: `-- Write your SQL query below\nSELECT * FROM input_values;\n`,
+  sql: `-- Write your SQL query below (SQLite syntax)\nSELECT * FROM input_values;\n`,
 };
 
 export interface TestCase {

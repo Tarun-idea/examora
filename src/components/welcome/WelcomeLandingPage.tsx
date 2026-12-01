@@ -49,7 +49,7 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
       icon: Code2,
       title: 'Multi-Format Question Papers',
       description:
-        'Combine MCQ, descriptive answers, and live programming tasks across C, C++, Python, Java, JavaScript, and SQL in one timed exam.',
+        'Combine MCQ, descriptive answers, and live programming tasks across C, C++, Python, JavaScript, TypeScript, and SQL in one timed exam.',
     },
     {
       icon: ShieldCheck,

@@ -25,11 +25,11 @@ import {
   examStore,
 } from '../../services/examStore.ts';
 import {
-  evaluateProgrammingSubmission,
-  PROGRAMMING_LANGUAGES,
   ProgrammingLanguage,
   STARTER_CODE_TEMPLATES,
   TestCaseResult,
+  getLanguageDisplayLabel,
+  normalizeToNativeLanguage,
 } from '../../utils/examLogic.ts';
 import { formatQuestionPromptForDisplay } from '../../utils/questionPaperParser.ts';
 
@@ -64,9 +64,6 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
     Record<string, string>
   >({});
   const [previewCode, setPreviewCode] = useState<Record<string, string>>({});
-  const [previewLang, setPreviewLang] = useState<
-    Record<string, ProgrammingLanguage>
-  >({});
   const [previewCodeResults, setPreviewCodeResults] = useState<
     TestCaseResult[] | null
   >(null);
@@ -747,7 +744,7 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                           <strong className="font-mono uppercase text-slate-700 dark:text-slate-300">
                             {q.codingLanguage || 'python'}
                           </strong>{' '}
-                          (C, C++, Python, Java, JS, C#, Go, Rust permitted)
+                          (C, C++, Python, JavaScript, TypeScript, SQL supported)
                         </div>
                         {q.testCases && q.testCases.length > 0 && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -932,59 +929,41 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                           <div className="px-4 py-2 bg-[#0F1B38] border-b border-slate-800 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                               <Code2 className="w-4 h-4 text-sky-400" />
-                              <select
-                                aria-label="Preview Programming Language"
-                                value={
-                                  previewLang[activeStudentQ.id] ||
-                                  activeStudentQ.codingLanguage ||
-                                  'python'
-                                }
-                                onChange={(e) => {
-                                  const nextLang = e.target
-                                    .value as ProgrammingLanguage;
-                                  setPreviewLang((prev) => ({
-                                    ...prev,
-                                    [activeStudentQ.id]: nextLang,
-                                  }));
-                                  setPreviewCode((prev) => ({
-                                    ...prev,
-                                    [activeStudentQ.id]:
-                                      STARTER_CODE_TEMPLATES[nextLang],
-                                  }));
-                                }}
-                                className="bg-slate-900 text-white text-xs font-bold px-2.5 py-1 rounded-lg border border-slate-700"
-                              >
-                                {PROGRAMMING_LANGUAGES.map((l) => (
-                                  <option key={l.id} value={l.id}>
-                                    {l.label}
-                                  </option>
-                                ))}
-                              </select>
+                              <div className="inline-flex items-center gap-1.5 bg-slate-900 text-white text-xs font-bold px-2.5 py-1 rounded-lg border border-slate-700">
+                                <Lock className="w-3 h-3 text-amber-400" />
+                                <span>
+                                  {getLanguageDisplayLabel(
+                                    activeStudentQ.codingLanguage
+                                  )}
+                                </span>
+                                <span className="text-[10px] font-semibold text-amber-300 uppercase">
+                                  · Fixed
+                                </span>
+                              </div>
                             </div>
 
                             <button
                               type="button"
-                              onClick={() => {
-                                const lang =
-                                  previewLang[activeStudentQ.id] ||
-                                  activeStudentQ.codingLanguage ||
-                                  'python';
+                              onClick={async () => {
+                                const lang = normalizeToNativeLanguage(
+                                  activeStudentQ.codingLanguage
+                                );
                                 const code =
                                   previewCode[activeStudentQ.id] ??
                                   (activeStudentQ.starterCode ||
                                     STARTER_CODE_TEMPLATES[lang]);
-                                const res = evaluateProgrammingSubmission(
+                                const res = await examStore.runCodeTestCases({
                                   code,
-                                  lang,
-                                  activeStudentQ.testCases,
-                                  activeStudentQ.marks
-                                );
+                                  language: lang,
+                                  testCases: activeStudentQ.testCases,
+                                  maxMarks: activeStudentQ.marks,
+                                });
                                 setPreviewCodeResults(res.results);
                               }}
                               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
                             >
                               <Play className="w-3 h-3 fill-white" />
-                              Run Code &amp; Test Cases
+                              Compile &amp; Run Tests
                             </button>
                           </div>
 
@@ -994,7 +973,9 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                               previewCode[activeStudentQ.id] ??
                               (activeStudentQ.starterCode ||
                                 STARTER_CODE_TEMPLATES[
-                                  activeStudentQ.codingLanguage || 'python'
+                                  normalizeToNativeLanguage(
+                                    activeStudentQ.codingLanguage
+                                  )
                                 ])
                             }
                             onChange={(e) =>

@@ -24,9 +24,9 @@ import {
   TestCase,
   TestCaseResult,
   ProgrammingLanguage,
-  PROGRAMMING_LANGUAGES,
+  NATIVE_COMPILER_LANGUAGES,
   STARTER_CODE_TEMPLATES,
-  evaluateProgrammingSubmission,
+  normalizeToNativeLanguage,
 } from '../../utils/examLogic.ts';
 import { QuestionPaperImportModal } from './QuestionPaperImportModal.tsx';
 import { PrintablePaperModal } from './PrintablePaperModal.tsx';
@@ -105,6 +105,11 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
   const [builderTestResults, setBuilderTestResults] = useState<
     TestCaseResult[] | null
   >(null);
+  const [builderCompilerLabel, setBuilderCompilerLabel] = useState<string>('');
+  const [builderCompilationError, setBuilderCompilationError] = useState<
+    string | null
+  >(null);
+  const [isTestingBuilderCode, setIsTestingBuilderCode] = useState(false);
 
   useEffect(() => {
     if (initialExamId) {
@@ -124,6 +129,8 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
       setStarterCode(STARTER_CODE_TEMPLATES[nextLang]);
     }
     setBuilderTestResults(null);
+    setBuilderCompilationError(null);
+    setBuilderCompilerLabel('');
   };
 
   const openNewQuestionBuilder = () => {
@@ -153,6 +160,8 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
       { id: 'tc-2', input: '100 250', expectedOutput: '350', isHidden: true },
     ]);
     setBuilderTestResults(null);
+    setBuilderCompilationError(null);
+    setBuilderCompilerLabel('');
     setStatusBanner(null);
     setShowAddForm(true);
   };
@@ -180,7 +189,7 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
       setLengthGuidance(q.answerLengthGuidance || '100 - 250 words recommended');
       setSampleRubric(q.sampleRubric || '');
     } else if (q.type === 'programming') {
-      const lang = q.programmingLanguage || 'python';
+      const lang = normalizeToNativeLanguage(q.programmingLanguage || 'c');
       setProgLang(lang);
       setStarterCode(q.starterCode || STARTER_CODE_TEMPLATES[lang]);
       setInputFormat(
@@ -206,6 +215,8 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
       );
     }
     setBuilderTestResults(null);
+    setBuilderCompilationError(null);
+    setBuilderCompilerLabel('');
     setStatusBanner(null);
     setShowAddForm(true);
   };
@@ -243,7 +254,7 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
     setTestCases((prev) => prev.filter((tc) => tc.id !== id));
   };
 
-  const handleVerifyStarterCode = () => {
+  const handleVerifyStarterCode = async () => {
     const validCases = testCases.filter(
       (tc) => tc.input.trim() !== '' || tc.expectedOutput.trim() !== ''
     );
@@ -254,13 +265,42 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
       });
       return;
     }
-    const evalOut = evaluateProgrammingSubmission(
-      starterCode,
-      progLang,
-      validCases,
-      Number(marks) || 10
-    );
-    setBuilderTestResults(evalOut.results);
+    setIsTestingBuilderCode(true);
+    setBuilderCompilationError(null);
+    try {
+      const evalOut = await examStore.runCodeTestCases({
+        code: starterCode,
+        language: progLang,
+        testCases: validCases,
+        maxMarks: Number(marks) || 10,
+      });
+      setBuilderCompilerLabel(evalOut.compilerLabel || '');
+      if (!evalOut.ok) {
+        const errMsg =
+          evalOut.error ||
+          'Compiler server could not execute your code. Please try again.';
+        setBuilderTestResults([]);
+        setBuilderCompilationError(errMsg);
+        setStatusBanner({ type: 'error', text: errMsg });
+        return;
+      }
+      setBuilderTestResults(evalOut.results);
+      if (evalOut.compilationError) {
+        setBuilderCompilationError(evalOut.compilationError);
+        setStatusBanner({
+          type: 'error',
+          text: `Compiler output (${evalOut.compilerLabel}): ${evalOut.compilationError}`,
+        });
+      } else {
+        setBuilderCompilationError(null);
+        setStatusBanner({
+          type: 'success',
+          text: `Compiled with ${evalOut.compilerLabel}: ${evalOut.passedCount}/${evalOut.totalCount} test case(s) passed.`,
+        });
+      }
+    } finally {
+      setIsTestingBuilderCode(false);
+    }
   };
 
   const handleSaveQuestion = (e: React.FormEvent) => {
@@ -325,8 +365,10 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
         : {}),
       ...(qType === 'programming'
         ? {
-            programmingLanguage: progLang,
-            starterCode: starterCode || STARTER_CODE_TEMPLATES[progLang],
+            programmingLanguage: normalizeToNativeLanguage(progLang),
+            starterCode:
+              starterCode ||
+              STARTER_CODE_TEMPLATES[normalizeToNativeLanguage(progLang)],
             inputFormat,
             outputFormat,
             constraints,
@@ -771,18 +813,17 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <span className="text-xs font-extrabold text-slate-900 block">
-                    Programming Language &amp; Execution Sandbox
+                    Fixed Exam Programming Language (Locked for Students)
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    Supports C, C++, Python, Java, JavaScript, TypeScript, C#,
-                    Go, Rust, and SQL
+                    Students will only see and compile code in this exact language (Real native compilers: C, C++, Python 3, JS, TS, SQL)
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <select
                     aria-label="Programming Language"
-                    value={progLang}
+                    value={normalizeToNativeLanguage(progLang)}
                     onChange={(e) =>
                       handleLanguageChange(
                         e.target.value as ProgrammingLanguage
@@ -790,7 +831,7 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
                     }
                     className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-900"
                   >
-                    {PROGRAMMING_LANGUAGES.map((lang) => (
+                    {NATIVE_COMPILER_LANGUAGES.map((lang) => (
                       <option key={lang.id} value={lang.id}>
                         {lang.label}
                       </option>
@@ -842,13 +883,13 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
 
               {/* Quick Language Selector Pills */}
               <div className="flex flex-wrap items-center gap-1.5">
-                {PROGRAMMING_LANGUAGES.map((lang) => (
+                {NATIVE_COMPILER_LANGUAGES.map((lang) => (
                   <button
                     key={lang.id}
                     type="button"
                     onClick={() => handleLanguageChange(lang.id)}
                     className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
-                      progLang === lang.id
+                      normalizeToNativeLanguage(progLang) === lang.id
                         ? 'bg-slate-900 text-white border-slate-900'
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                     }`}
@@ -901,47 +942,103 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
                   </label>
                   <button
                     type="button"
+                    disabled={isTestingBuilderCode}
                     onClick={handleVerifyStarterCode}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
                   >
                     <Play className="w-3 h-3 fill-white" />
-                    Test Code Against Test Cases
+                    {isTestingBuilderCode
+                      ? 'Compiling & Running...'
+                      : 'Test Code Against Test Cases'}
                   </button>
                 </div>
                 <textarea
-                  rows={6}
+                  rows={7}
+                  wrap="off"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
                   value={starterCode}
                   onChange={(e) => setStarterCode(e.target.value)}
-                  className="w-full p-4 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs focus:outline-none leading-relaxed"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Tab') {
+                      e.preventDefault();
+                      const el = e.currentTarget;
+                      const start = el.selectionStart;
+                      const end = el.selectionEnd;
+                      const next =
+                        starterCode.slice(0, start) +
+                        '  ' +
+                        starterCode.slice(end);
+                      setStarterCode(next);
+                      requestAnimationFrame(() => {
+                        el.selectionStart = el.selectionEnd = start + 2;
+                      });
+                    }
+                  }}
+                  className="w-full p-4 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs focus:outline-none leading-relaxed overflow-x-auto"
                 />
               </div>
 
-              {builderTestResults && (
-                <div className="p-3.5 rounded-xl bg-slate-900 text-white space-y-2">
-                  <div className="text-xs font-bold text-sky-300">
-                    Builder Sandbox Verification Results:
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {builderTestResults.map((r, idx) => (
-                      <div
-                        key={r.testCaseId}
-                        className={`p-2.5 rounded-lg border font-mono text-[11px] ${
-                          r.passed
-                            ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
-                            : 'bg-red-950/60 border-red-500/40 text-red-200'
-                        }`}
+              {(builderTestResults !== null || builderCompilationError) && (
+                <div className="p-3.5 rounded-xl bg-slate-900 text-white space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                    <span className="text-sky-300">
+                      Builder Sandbox Verification Results
+                      {builderCompilerLabel ? ` · ${builderCompilerLabel}` : ''}:
+                    </span>
+                    {builderTestResults && builderTestResults.length > 0 && (
+                      <span
+                        className={
+                          builderTestResults.every((r) => r.passed)
+                            ? 'text-emerald-300'
+                            : 'text-amber-300'
+                        }
                       >
-                        <div className="flex justify-between font-bold">
-                          <span>Case #{idx + 1}</span>
-                          <span>{r.passed ? 'PASSED' : 'FAILED'}</span>
-                        </div>
-                        <div>
-                          In: {r.input} → Out: {r.actualOutput} (Expected:{' '}
-                          {r.expectedOutput})
-                        </div>
-                      </div>
-                    ))}
+                        {builderTestResults.filter((r) => r.passed).length} /{' '}
+                        {builderTestResults.length} Passed
+                      </span>
+                    )}
                   </div>
+
+                  {builderCompilationError && (
+                    <div className="p-3 rounded-lg bg-red-950/75 border border-red-500/40 text-red-200 space-y-1">
+                      <div className="text-[11px] font-bold text-red-300 uppercase tracking-wide">
+                        Compilation / Runtime Output
+                      </div>
+                      <pre className="font-mono text-[11px] whitespace-pre-wrap break-words leading-relaxed">
+                        {builderCompilationError}
+                      </pre>
+                    </div>
+                  )}
+
+                  {builderTestResults && builderTestResults.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {builderTestResults.map((r, idx) => (
+                        <div
+                          key={r.testCaseId}
+                          className={`p-2.5 rounded-lg border font-mono text-[11px] ${
+                            r.passed
+                              ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+                              : 'bg-red-950/60 border-red-500/40 text-red-200'
+                          }`}
+                        >
+                          <div className="flex justify-between font-bold">
+                            <span>Case #{idx + 1}</span>
+                            <span>
+                              {r.passed ? 'PASSED' : 'FAILED'}
+                              {r.executionTimeMs > 0 ? ` (${r.executionTimeMs}ms)` : ''}
+                            </span>
+                          </div>
+                          <div className="mt-1 break-words">
+                            In: {r.input || '(none)'} → Out:{' '}
+                            {r.actualOutput || '(empty output)'} (Expected:{' '}
+                            {r.expectedOutput})
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

@@ -1714,7 +1714,10 @@ function extractCleanUncompressedBtOperators(rawLatin1: string): string {
  * 2. Client-side uncompressed BT/ET text operator extraction (for our generated sample PDFs).
  * Never returns raw binary stream mojibake.
  */
-export async function extractTextFromPdfFile(file: File): Promise<string> {
+export async function extractTextFromPdfFile(
+  file: File,
+  authHeaders?: Record<string, string>
+): Promise<string> {
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   const headerCheck = new TextDecoder('latin1').decode(bytes.subarray(0, 16));
@@ -1724,7 +1727,7 @@ export async function extractTextFromPdfFile(file: File): Promise<string> {
     return sanitizeExtractedText(utf8);
   }
 
-  // 1. Primary path: Server-side Mozilla pdfjs-dist extraction
+  // 1. Primary path: Server-side Mozilla pdfjs-dist extraction (with Admin Bearer + CSRF headers)
   try {
     const base64Pdf = arrayBufferToBase64(buffer);
     const res = await fetch('/api/parse-pdf', {
@@ -1733,6 +1736,7 @@ export async function extractTextFromPdfFile(file: File): Promise<string> {
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'ExamFlow-Client',
+        ...(authHeaders || {}),
       },
       body: JSON.stringify({
         base64Pdf,
@@ -2220,7 +2224,7 @@ export function parseQuestionsFromText(
   let currentBlockHasMcqOption = false;
 
   const numberedQuestionStartRegex =
-    /^(?:Q\.?\s*\d+|Question\s*\d+|Program\s*[-#:]?\s*\d+|Problem\s*[-#:]?\s*\d+|Ex(?:ercise|\.)?\s*(?:No\.?)?\s*\d+|Task\s*\d+|\d+\s*[.)])\s*[:.-]?\s*(.*)$/i;
+    /^(?:Q\.?\s*\d+|Question\s*\d+|Program\s*[-#:]?\s*\d+|Problem\s*[-#:]?\s*\d+|Ex(?:ercise|\.)?\s*(?:No\.?)?\s*\d+|Task\s*\d+|\(\d+\)|\d+\s*[.):-])\s*[:.-]?\s*(.*)$/i;
 
   // In coding sheets like medium_c_programs.pdf, sub-programs are titled "a. Sum of Two Numbers", "b. Find the Last Digit", ..., "f. Print Fibonacci Series"
   const letteredProgramHeaderRegex =
@@ -2242,10 +2246,14 @@ export function parseQuestionsFromText(
       !/^\d+\.\d+/.test(line) &&
       !isCodeLine(line);
 
+    // Prevent MCQ options like "a) Find the max" followed by "b) ..." from splitting into a new question
+    const nextLineIsMcqOption =
+      /^(?:\([B-Db-d]\)|[B-Db-d][.)\]:-]|Option\s+[B-Db-d]\s*[:.-])\s+/.test(nextLine);
     const isLetteredProgramStart =
       !isCodeLine(line) &&
       !currentBlockHasMcqOption &&
-      (letteredProgramHeaderRegex.test(line) ||
+      !nextLineIsMcqOption &&
+      ((fileLooksLikeCodingSet && letteredProgramHeaderRegex.test(line)) ||
         (/^[a-f]\s*\.\s+[A-Z]/.test(line) && /^#include\s*[<"]/.test(nextLine)));
 
     const isNewUnnumberedProgram =
@@ -2300,7 +2308,7 @@ export function parseQuestionsFromText(
     const blockJoined = blockLines.join('\n');
     const headerLine = (blockLines[0] || '').trim();
     let cleanedFirstLine = headerLine.replace(
-      /^(?:Q\.?\s*\d+|Question\s*\d+|Program\s*[-#:]?\s*\d+|Problem\s*[-#:]?\s*\d+|Ex(?:ercise|\.)?\s*(?:No\.?)?\s*\d+|Task\s*\d+|\d+\s*[.)]|[a-zA-Z]\s*\.\s+(?=[A-Z])|AIM)\s*[:.-]?\s*/i,
+      /^(?:Q\.?\s*\d+|Question\s*\d+|Program\s*[-#:]?\s*\d+|Problem\s*[-#:]?\s*\d+|Ex(?:ercise|\.)?\s*(?:No\.?)?\s*\d+|Task\s*\d+|\(\d+\)|\d+\s*[.):-]|[a-zA-Z]\s*\.\s+(?=[A-Z])|AIM)\s*[:.-]?\s*/i,
       ''
     );
 
@@ -2473,7 +2481,7 @@ export function parseQuestionsFromText(
       }
 
       const ansMatch = line.match(
-        /^(?:Answer|Correct\s*Answer|Correct\s*Option|Ans|Key)\s*[:=-]\s*(.+)$/i
+        /^(?:Answer|Correct\s*Answer|Correct\s*Option|Correct|Ans|Key)\s*[:=.)-]\s*(.+)$/i
       );
       if (ansMatch) {
         correctOpt = normalizeCorrectOption(ansMatch[1]);
@@ -2693,7 +2701,8 @@ export function parseQuestionsFromText(
 }
 
 export async function parseUploadedQuestionFile(
-  file: File
+  file: File,
+  authHeaders?: Record<string, string>
 ): Promise<ParsedQuestionDraft[]> {
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.json')) {
@@ -2705,7 +2714,7 @@ export async function parseUploadedQuestionFile(
     return parseQuestionsFromCsv(text);
   }
   if (lower.endsWith('.pdf')) {
-    const extracted = await extractTextFromPdfFile(file);
+    const extracted = await extractTextFromPdfFile(file, authHeaders);
     if (extracted.trim().length > 0) {
       const parsed = parseQuestionsFromText(extracted, file.name);
       if (parsed.length > 0) return parsed;

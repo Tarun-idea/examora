@@ -11,6 +11,7 @@ import {
   Filter,
   Users,
   ArrowUpDown,
+  Trash2,
 } from 'lucide-react';
 import {
   examStore,
@@ -80,6 +81,9 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
     state.attempts[0]?.overallFeedback || ''
   );
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [confirmDeleteAttemptId, setConfirmDeleteAttemptId] = useState<
+    string | null
+  >(null);
 
   // All 12 sections A - L
   const availableSections = ALL_SECTIONS;
@@ -706,17 +710,60 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                 </div>
               </div>
 
-              <div className="text-right">
-                <div className="text-xs text-slate-400 font-medium">
-                  Current Score ({activeAttempt.percentage}% ·{' '}
-                  {activeAttempt.passed ? 'PASSED' : 'FAILED'})
+              <div className="flex flex-col sm:items-end gap-2">
+                <div className="text-right">
+                  <div className="text-xs text-slate-400 font-medium">
+                    Current Score ({activeAttempt.percentage}% ·{' '}
+                    {activeAttempt.passed ? 'PASSED' : 'FAILED'})
+                  </div>
+                  <div className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums">
+                    {activeAttempt.totalScore}{' '}
+                    <span className="text-base font-normal text-slate-400">
+                      / {activeAttempt.maxScore}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums">
-                  {activeAttempt.totalScore}{' '}
-                  <span className="text-base font-normal text-slate-400">
-                    / {activeAttempt.maxScore}
-                  </span>
-                </div>
+
+                {confirmDeleteAttemptId === activeAttempt.id ? (
+                  <div className="flex items-center gap-2 bg-red-50 border border-red-200 px-3 py-1.5 rounded-xl">
+                    <span className="text-[11px] font-bold text-red-700">
+                      Delete record?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const studentName = activeAttempt.studentName;
+                        const ok = examStore.deleteAttempt(activeAttempt.id);
+                        setConfirmDeleteAttemptId(null);
+                        if (ok) {
+                          setSelectedItemId('');
+                          setSavedNotice(
+                            `Deleted evaluation & result record for ${studentName}.`
+                          );
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Confirm Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteAttemptId(null)}
+                      className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteAttemptId(activeAttempt.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Attempt
+                  </button>
+                )}
               </div>
             </div>
 

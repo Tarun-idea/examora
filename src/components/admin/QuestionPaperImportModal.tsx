@@ -41,9 +41,10 @@ import {
   SAMPLE_QUESTION_PAPER_TEXT,
 } from '../../utils/questionPaperParser.ts';
 import {
-  PROGRAMMING_LANGUAGES,
+  NATIVE_COMPILER_LANGUAGES,
   ProgrammingLanguage,
   STARTER_CODE_TEMPLATES,
+  normalizeToNativeLanguage,
 } from '../../utils/examLogic.ts';
 
 interface QuestionPaperImportModalProps {
@@ -86,7 +87,21 @@ export const QuestionPaperImportModal: React.FC<
     setErrorMsg(null);
     setNoticeMsg(null);
     try {
-      const parsed = await parseUploadedQuestionFile(file);
+      const parsed = (
+        await parseUploadedQuestionFile(
+          file,
+          examStore.getAdminAuthHeaders(true)
+        )
+      ).map((d) =>
+        d.type === 'programming'
+          ? {
+              ...d,
+              programmingLanguage: normalizeToNativeLanguage(
+                d.programmingLanguage
+              ),
+            }
+          : d
+      );
       if (parsed.length === 0) {
         setErrorMsg(
           'No structured questions were detected in the uploaded file. Please check the template format or paste the text below.'
@@ -150,7 +165,16 @@ export const QuestionPaperImportModal: React.FC<
       setErrorMsg('Please paste question paper text first or upload a file.');
       return;
     }
-    const parsed = parseQuestionsFromText(rawPasteText);
+    const parsed = parseQuestionsFromText(rawPasteText).map((d) =>
+      d.type === 'programming'
+        ? {
+            ...d,
+            programmingLanguage: normalizeToNativeLanguage(
+              d.programmingLanguage
+            ),
+          }
+        : d
+    );
     if (parsed.length === 0) {
       setErrorMsg('Could not detect questions in the pasted text.');
       return;
@@ -603,9 +627,9 @@ export const QuestionPaperImportModal: React.FC<
 
             {/* Direct Paste Box */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-extrabold text-slate-800">
-                  Or Paste Question Paper / C Programs Directly:
+                  Or Paste 50+ Questions / Programs Directly (Numbered 1. to 50. or Q1. to Q50.):
                 </label>
                 <button
                   type="button"
@@ -616,13 +640,16 @@ export const QuestionPaperImportModal: React.FC<
                 </button>
               </div>
               <textarea
-                rows={7}
+                rows={9}
                 value={rawPasteText}
                 onChange={(e) => setRawPasteText(e.target.value)}
-                placeholder={`Paste numbered or lettered C/Python/Java programs or MCQ questions here...\nExample:\n1. Move All Zeros to the End\n#include <stdio.h>\nint main() { ... }`}
+                placeholder={`Paste 50+ numbered MCQs, descriptive questions, or C/C++/Python/JS/TS/SQL programs at once...\nExample:\n1. What is the time complexity of binary search?\nA) O(n)\nB) O(log n)\nC) O(n log n)\nD) O(1)\nAnswer: B`}
                 className="w-full p-3.5 rounded-2xl border border-slate-200 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-600"
               />
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500">
+                  Supports bulk paste of 50+ questions in one click (saved together in a single batch).
+                </span>
                 <button
                   type="button"
                   onClick={handleParsePastedText}
@@ -661,7 +688,53 @@ export const QuestionPaperImportModal: React.FC<
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {progCount > 0 && (
+                  <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200">
+                    <Lock className="w-3 h-3 text-amber-600" />
+                    <span className="text-[11px] font-bold text-slate-600 whitespace-nowrap">
+                      Lock All Coding:
+                    </span>
+                    <select
+                      aria-label="Lock All Coding Questions Language"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const lang = e.target.value as ProgrammingLanguage;
+                        if (!lang) return;
+                        setDrafts((prev) =>
+                          prev.map((item, i) => {
+                            if (item.type !== 'programming') return item;
+                            const spec = analyzeProgrammingQuestionSpec(
+                              item.text,
+                              '',
+                              lang,
+                              item.testCases,
+                              item.inputFormat,
+                              item.outputFormat,
+                              i
+                            );
+                            return {
+                              ...item,
+                              programmingLanguage: lang,
+                              starterCode: spec.starterCode,
+                            };
+                          })
+                        );
+                        setNoticeMsg(
+                          `Locked all ${progCount} coding question(s) to ${lang.toUpperCase()} for students.`
+                        );
+                      }}
+                      className="text-[11px] font-bold text-slate-900 bg-transparent focus:outline-none"
+                    >
+                      <option value="">Choose...</option>
+                      {NATIVE_COMPILER_LANGUAGES.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={addBlankDraft}
@@ -895,11 +968,11 @@ export const QuestionPaperImportModal: React.FC<
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
                           <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                            Target Language
+                            Fixed Language (Locked for Students)
                           </label>
                           <select
                             aria-label="Target Programming Language"
-                            value={d.programmingLanguage}
+                            value={normalizeToNativeLanguage(d.programmingLanguage)}
                             onChange={(e) => {
                               const lang = e.target.value as ProgrammingLanguage;
                               const spec = analyzeProgrammingQuestionSpec(
@@ -918,7 +991,7 @@ export const QuestionPaperImportModal: React.FC<
                             }}
                             className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-bold text-slate-900"
                           >
-                            {PROGRAMMING_LANGUAGES.map((l) => (
+                            {NATIVE_COMPILER_LANGUAGES.map((l) => (
                               <option key={l.id} value={l.id}>
                                 {l.label}
                               </option>

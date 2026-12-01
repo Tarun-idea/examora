@@ -6,8 +6,6 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { initializeApp, getApps } from 'firebase/app';
-import { getFirestore, doc, getDoc, setDoc, setLogLevel } from 'firebase/firestore';
 import {
   ServerAdminAuthService,
   hashStudentPassword,
@@ -17,6 +15,12 @@ import {
   sanitizeSafeUrl,
   SlidingWindowRateLimiter,
 } from './serverAuth.ts';
+import {
+  getNativeCompilerCapabilities,
+  runCodeAgainstTestCases,
+  runCodeWithCustomInput,
+} from './serverCodeRunner.ts';
+import type { ProgrammingLanguage } from './src/utils/examLogic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,23 +40,9 @@ const STATE_FILE = path.join(DATA_DIR, 'examflow_shared_state.json');
 const adminAuth = new ServerAdminAuthService(DATA_DIR);
 let lastPersistedStateJson = '';
 
-// Initialize server-side Firestore client (for cold-start cross-device state hydration & mirroring)
-let serverFirestoreDb: ReturnType<typeof getFirestore> | null = null;
-try {
-  const fbConfigPath = path.join(__dirname, 'firebase-applet-config.json');
-  if (fs.existsSync(fbConfigPath)) {
-    const fbConfig = JSON.parse(fs.readFileSync(fbConfigPath, 'utf-8'));
-    setLogLevel('silent');
-    const fbApp =
-      getApps().length > 0 ? getApps()[0] : initializeApp(fbConfig, 'examflow-server');
-    serverFirestoreDb = getFirestore(
-      fbApp,
-      fbConfig.firestoreDatabaseId || 'ai-studio-2008-02d43818-3203-4254-81eb-0898309acdc4'
-    );
-  }
-} catch {
-  serverFirestoreDb = null;
-}
+// Hardened firestore.rules restricts direct Firestore access to verified Firebase Admin sessions.
+// Express persists authoritative platform state atomically to DATA_DIR/examflow_shared_state.json.
+const serverFirestoreDb: null = null;
 
 interface SharedSyncPayload {
   updatedAt: number;
@@ -74,7 +64,20 @@ function ensureDataDir() {
 
 function writeFileAtomic(filePath: string, content: string | Buffer) {
   ensureDataDir();
-  fs.writeFileSync(filePath, content);
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random()
+    .toString(36)
+    .slice(2, 8)}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content);
+    fs.renameSync(tmpPath, filePath);
+  } catch {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore temp cleanup errors
+    }
+    fs.writeFileSync(filePath, content);
+  }
 }
 
 const IMAGE_MIME_TO_EXT: Record<string, string> = {
@@ -493,7 +496,7 @@ function hasMeaningfulState(st?: Record<string, any>): boolean {
   );
 }
 
-function saveServerState(payload: SharedSyncPayload, mirrorToFirestore = false) {
+function saveServerState(payload: SharedSyncPayload, _mirrorToFirestore = false) {
   payload.state = sanitizeServerStateCollections(payload.state);
   const nextStateJson = JSON.stringify(payload.state);
   memoryStore = payload;
@@ -505,84 +508,13 @@ function saveServerState(payload: SharedSyncPayload, mirrorToFirestore = false) 
       // ignore write errors if ephemeral filesystem
     }
   }
-  if (mirrorToFirestore && serverFirestoreDb && nextStateJson.length <= 940000) {
-    void setDoc(doc(serverFirestoreDb, 'examflow_sync', 'live_state'), {
-      updatedAt: payload.updatedAt || Date.now(),
-      payloadJson: nextStateJson,
-    }).catch(() => {
-      // non-fatal background mirror
-    });
-  }
 }
-
-let firestoreHydrationPromise: Promise<void> | null = null;
 
 function hydrateServerStateFromFirestore(): Promise<void> {
-  if (!serverFirestoreDb) return Promise.resolve();
-  if (firestoreHydrationPromise) return firestoreHydrationPromise;
-
-  const fetchTask = (async () => {
-    try {
-      const snap = await getDoc(doc(serverFirestoreDb!, 'examflow_sync', 'live_state'));
-      if (!snap.exists()) return;
-      const data = snap.data();
-      if (!data || typeof data.payloadJson !== 'string') return;
-      const remoteState = JSON.parse(data.payloadJson);
-      if (!hasMeaningfulState(remoteState)) return;
-
-      const remoteHadPlaintextPass =
-        hasPlaintextStudentPasswords(remoteState) ||
-        Boolean(remoteState?.settings && 'adminPassword' in remoteState.settings);
-
-      const remoteUpdatedAt = Number(data.updatedAt || Date.now());
-      const localHasData = hasMeaningfulState(memoryStore.state);
-      const mergedState = localHasData
-        ? mergeServerStates(memoryStore.state, remoteState, 'admin')
-        : remoteState;
-
-      // Ensure official Panimalar Engineering College crest is always used instead of retired/empty logo paths
-      const remoteLogo = String(mergedState.settings?.collegeLogoUrl || '').trim();
-      const shouldPushCleanedLogo =
-        !remoteLogo ||
-        remoteLogo.includes('college-logo-bd9fb83a48b7') ||
-        remoteLogo.startsWith('/assets/aistudio/');
-      if (shouldPushCleanedLogo) {
-        mergedState.settings = {
-          ...(mergedState.settings || {}),
-          collegeLogoUrl: '/assets/panimalar-crest.png',
-        };
-      }
-
-      if (typeof mergedState?.settings?.adminEmail === 'string') {
-        adminAuth.syncRecoveryEmail(mergedState.settings.adminEmail);
-      }
-
-      const shouldMirrorCleanToFirestore =
-        shouldPushCleanedLogo || remoteHadPlaintextPass || needsFirestoreHashSync;
-      needsFirestoreHashSync = false;
-
-      saveServerState(
-        {
-          updatedAt: Math.max(memoryStore.updatedAt || 0, remoteUpdatedAt),
-          state: mergedState,
-        },
-        shouldMirrorCleanToFirestore
-      );
-    } catch {
-      // non-fatal: fall back to local cache
-    }
-  })();
-
-  // Bound initial boot hydration wait to 4 seconds so endpoints never hang
-  firestoreHydrationPromise = Promise.race([
-    fetchTask,
-    new Promise<void>((resolve) => setTimeout(resolve, 4000)),
-  ]);
-  return firestoreHydrationPromise;
+  // Server-side persistence is authoritative via local atomic storage; Firestore remains locked by verified Admin rules.
+  void serverFirestoreDb;
+  return Promise.resolve();
 }
-
-// Kick off Cloud Firestore hydration immediately on server startup
-void hydrateServerStateFromFirestore();
 
 function mergeArrayById(
   existingArr: any[] = [],
@@ -925,11 +857,77 @@ async function startServer() {
       'Permissions-Policy',
       'camera=(self), geolocation=(), microphone=(), payment=(), usb=()'
     );
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://accounts.google.com",
+        "worker-src 'self' blob:",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com data:",
+        "img-src 'self' data: blob: https:",
+        "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss: ws:",
+        "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+        "object-src 'none'",
+        "base-uri 'self'",
+      ].join('; ')
+    );
     if (isHttpsRequest(req)) {
       res.setHeader(
         'Strict-Transport-Security',
         'max-age=31536000; includeSubDomains'
       );
+    }
+    next();
+  });
+
+  // Block direct HTTP access to sensitive server/config/workspace files in both dev and prod modes
+  const BLOCKED_EXACT_PATHS = new Set<string>([
+    '/firebase-applet-config.json',
+    '/firebase-blueprint.json',
+    '/firestore.rules',
+    '/server.ts',
+    '/server.js',
+    '/serverauth.ts',
+    '/servercoderunner.ts',
+    '/package.json',
+    '/package-lock.json',
+    '/tsconfig.json',
+    '/vite.config.ts',
+    '/metadata.json',
+    '/.env',
+    '/.env.local',
+    '/.env.example',
+  ]);
+  const BLOCKED_PREFIXES = [
+    '/.examflow-store',
+    '/.git',
+    '/.env',
+    '/@fs/',
+  ];
+  app.use((req, res, next) => {
+    let decodedPath = req.path || '/';
+    try {
+      decodedPath = decodeURIComponent(decodedPath);
+    } catch {
+      res.status(400).json({ ok: false, error: 'Malformed request path.' });
+      return;
+    }
+    const normalizedPath = decodedPath.replace(/\\/g, '/').replace(/\/+/g, '/');
+    const lowerPath = normalizedPath.toLowerCase();
+
+    const hasTraversal =
+      lowerPath.includes('..') ||
+      lowerPath.includes('\0') ||
+      BLOCKED_EXACT_PATHS.has(lowerPath) ||
+      BLOCKED_PREFIXES.some(
+        (prefix) => lowerPath === prefix || lowerPath.startsWith(`${prefix}/`) || lowerPath.startsWith(prefix)
+      ) ||
+      (/^\/\.[a-z0-9_-]/i.test(lowerPath) && !lowerPath.startsWith('/.well-known/'));
+
+    if (hasTraversal) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
     }
     next();
   });
@@ -979,6 +977,7 @@ async function startServer() {
   const otpLimiter = new SlidingWindowRateLimiter(10, 15 * 60 * 1000);
   const pdfParseLimiter = new SlidingWindowRateLimiter(20, 10 * 60 * 1000);
   const syncLimiter = new SlidingWindowRateLimiter(300, 5 * 60 * 1000);
+  const codeRunLimiter = new SlidingWindowRateLimiter(80, 5 * 60 * 1000);
 
   // =========================================================
   // SECURE SERVER-SIDE AUTH, SESSION COOKIES & ROLE SCOPING
@@ -1149,6 +1148,13 @@ async function startServer() {
     req: express.Request,
     requireCsrfForCookie = false
   ) => {
+    const authHeader = String(req.headers.authorization || '').trim();
+    if (authHeader.toLowerCase().startsWith('bearer ')) {
+      const bearerToken = authHeader.slice(7).trim();
+      const bearerSession = adminAuth.verifyStudentSessionToken(bearerToken);
+      if (bearerSession) return bearerSession;
+    }
+
     const cookieToken = parseCookieValue(
       req.headers.cookie,
       STUDENT_SESSION_COOKIE
@@ -1326,12 +1332,17 @@ async function startServer() {
       .filter((q: any) => visibleExamIds.has(String(q?.examId || '')))
       .map((q: any) => {
         const isPublished = publishedExamIds.has(String(q?.examId || ''));
+        const hiddenTestCaseCount = Array.isArray(q.testCases)
+          ? q.testCases.filter((tc: any) => Boolean(tc?.isHidden)).length
+          : 0;
+        const publicTestCases = Array.isArray(q.testCases)
+          ? q.testCases.filter((tc: any) => !tc?.isHidden)
+          : q.testCases;
         if (isPublished) {
           return {
             ...q,
-            testCases: Array.isArray(q.testCases)
-              ? q.testCases.filter((tc: any) => !tc?.isHidden)
-              : q.testCases,
+            testCases: publicTestCases,
+            hiddenTestCaseCount,
           };
         }
         const {
@@ -1342,9 +1353,8 @@ async function startServer() {
         } = q;
         return {
           ...safeQ,
-          testCases: Array.isArray(q.testCases)
-            ? q.testCases.filter((tc: any) => !tc?.isHidden)
-            : q.testCases,
+          testCases: publicTestCases,
+          hiddenTestCaseCount,
         };
       });
 
@@ -1391,10 +1401,10 @@ async function startServer() {
   };
 
   /**
-   * Authoritatively grades student MCQ & descriptive provisional scores on the server
-   * using canonical server questions (never trusting client-submitted MCQ scores).
+   * Authoritatively grades student MCQ, programming (real native compiler on server),
+   * and descriptive provisional scores using canonical server questions & hidden test cases.
    */
-  const gradeStudentAttemptAuthoritatively = (
+  const gradeStudentAttemptAuthoritatively = async (
     incomingAttempt: any,
     existingAttempt: any | undefined,
     canonicalState: Record<string, any>
@@ -1442,6 +1452,15 @@ async function startServer() {
       ...(incomingAttempt.answers || {}),
     };
 
+    const allowedLangs = new Set<string>([
+      'python',
+      'c',
+      'cpp',
+      'javascript',
+      'typescript',
+      'sql',
+    ]);
+
     for (const q of examQuestions) {
       const ans = updatedAnswers[q.id];
       if (!ans) continue;
@@ -1455,12 +1474,43 @@ async function startServer() {
         mcqScore += pts;
         updatedAnswers[q.id] = { ...ans, awardedMarks: pts };
       } else if (q.type === 'programming') {
-        const claimed = Number(ans.awardedMarks || 0);
-        const clamped = Number.isFinite(claimed)
-          ? Math.max(0, Math.min(qMarks, Math.round(claimed)))
-          : 0;
-        codingScore += clamped;
-        updatedAnswers[q.id] = { ...ans, awardedMarks: clamped };
+        const rawCode = String(ans.codeText || '');
+        // Authoritatively enforce the fixed programming language configured on the question
+        const rawLang = String(q.programmingLanguage || 'c').trim().toLowerCase();
+        const aliasedLang =
+          rawLang === 'c++' || rawLang === 'cxx'
+            ? 'cpp'
+            : rawLang === 'py' || rawLang === 'python3'
+              ? 'python'
+              : rawLang === 'js' || rawLang === 'node' || rawLang === 'nodejs'
+                ? 'javascript'
+                : rawLang === 'ts'
+                  ? 'typescript'
+                  : rawLang === 'sqlite' || rawLang === 'sqlite3' || rawLang === 'mysql'
+                    ? 'sql'
+                    : rawLang;
+        const lang = (allowedLangs.has(aliasedLang)
+          ? aliasedLang
+          : 'c') as ProgrammingLanguage;
+        const canonicalTestCases = Array.isArray(q.testCases) ? q.testCases : [];
+        if (rawCode.trim().length > 0 && canonicalTestCases.length > 0) {
+          const evalRes = await runCodeAgainstTestCases(
+            rawCode,
+            lang,
+            canonicalTestCases,
+            qMarks,
+            true
+          );
+          codingScore += evalRes.awardedMarks;
+          updatedAnswers[q.id] = {
+            ...ans,
+            codeLanguage: lang,
+            testCaseResults: evalRes.results,
+            awardedMarks: evalRes.awardedMarks,
+          };
+        } else {
+          updatedAnswers[q.id] = { ...ans, codeLanguage: lang, awardedMarks: 0 };
+        }
       } else if (q.type === 'descriptive') {
         hasDescriptive = true;
         const text = sanitizeText(String(ans.descriptiveText || ''), 12000);
@@ -1510,6 +1560,171 @@ async function startServer() {
       updatedAtMs: Math.max(Date.now(), Number(incomingAttempt.updatedAtMs || 0) + 1),
     };
   };
+
+  // Real Native Code Compiler & Sandbox Execution API (Authenticated Student or Admin + CSRF + Rate-Limited)
+  app.post('/api/code/run', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const adminSession = resolveAdminSession(req, true);
+      const studentSession = adminSession ? null : resolveStudentSession(req, true);
+      if (!adminSession && !studentSession) {
+        res.status(401).json({
+          ok: false,
+          error: 'Please sign in to compile and run code.',
+        });
+        return;
+      }
+
+      const limit = codeRunLimiter.check(`code:${getClientIpKey(req)}`);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          error: 'Too many code execution requests. Please wait a few seconds and try again.',
+        });
+        return;
+      }
+
+      await ensureHydratedIfEmpty();
+
+      const allowedLangs = new Set<string>([
+        'python',
+        'c',
+        'cpp',
+        'javascript',
+        'typescript',
+        'sql',
+      ]);
+      const rawLang = String(req.body?.language || 'c').trim().toLowerCase();
+      const normalizedLang =
+        rawLang === 'c++' || rawLang === 'cxx'
+          ? 'cpp'
+          : rawLang === 'py' || rawLang === 'python3'
+            ? 'python'
+            : rawLang === 'js' || rawLang === 'node' || rawLang === 'nodejs'
+              ? 'javascript'
+              : rawLang === 'ts'
+                ? 'typescript'
+                : rawLang === 'sqlite' || rawLang === 'sqlite3' || rawLang === 'mysql'
+                  ? 'sql'
+                  : rawLang;
+      if (!allowedLangs.has(normalizedLang)) {
+        res.status(400).json({
+          ok: false,
+          error:
+            'Unsupported programming language. Supported native compilers: C, C++, Python 3, JavaScript, TypeScript, and SQL.',
+        });
+        return;
+      }
+      let language = normalizedLang as ProgrammingLanguage;
+      const code = typeof req.body?.code === 'string' ? req.body.code : '';
+      const mode = req.body?.mode === 'custom' ? 'custom' : 'testcases';
+      const questionId =
+        typeof req.body?.questionId === 'string' ? req.body.questionId.trim() : '';
+
+      let matchedQuestion: any = null;
+      if (questionId) {
+        const allQuestions = Array.isArray(memoryStore.state?.questions)
+          ? memoryStore.state.questions
+          : [];
+        matchedQuestion = allQuestions.find(
+          (q: any) => String(q?.id || '') === questionId
+        );
+        if (!matchedQuestion || matchedQuestion.type !== 'programming') {
+          res.status(404).json({ ok: false, error: 'Programming question not found.' });
+          return;
+        }
+
+        // Verify Student is permitted to access this exam's question
+        if (!adminSession && studentSession) {
+          const canonicalStudent = findCanonicalStudent(
+            memoryStore.state?.students,
+            studentSession.id,
+            studentSession.studentId
+          );
+          if (!canonicalStudent || canonicalStudent.status === 'Inactive') {
+            res.status(401).json({ ok: false, error: 'Student session is no longer active.' });
+            return;
+          }
+          const studentView = buildStudentStateView(memoryStore, canonicalStudent);
+          const allowedExamIds = new Set(
+            (studentView.state.exams || []).map((e: any) => String(e?.id || ''))
+          );
+          if (!allowedExamIds.has(String(matchedQuestion.examId || ''))) {
+            res.status(403).json({
+              ok: false,
+              error: 'You are not assigned to this examination.',
+            });
+            return;
+          }
+        }
+
+        // Enforce the question's fixed programming language configured by the instructor
+        const fixedLang = String(matchedQuestion.programmingLanguage || 'c')
+          .trim()
+          .toLowerCase();
+        language = (allowedLangs.has(fixedLang) ? fixedLang : 'c') as ProgrammingLanguage;
+      }
+
+      if (mode === 'custom') {
+        const customInput =
+          typeof req.body?.customInput === 'string' ? req.body.customInput : '';
+        const outcome = await runCodeWithCustomInput(code, language, customInput);
+        res.json(outcome);
+        return;
+      }
+
+      // Test-cases execution mode
+      if (matchedQuestion) {
+        const canonicalTestCases = Array.isArray(matchedQuestion.testCases)
+          ? matchedQuestion.testCases
+          : [];
+        const maxMarks = Math.max(0, Number(matchedQuestion.marks) || 10);
+        const outcome = await runCodeAgainstTestCases(
+          code,
+          language,
+          canonicalTestCases,
+          maxMarks,
+          !adminSession
+        );
+        res.json(outcome);
+        return;
+      }
+
+      // Admin-only ad-hoc test cases preview (for QuestionBank creation/testing before saving)
+      if (adminSession && Array.isArray(req.body?.testCases)) {
+        const adHocCases = req.body.testCases
+          .slice(0, 25)
+          .map((tc: any, idx: number) => ({
+            id: String(tc?.id || `tc-${idx + 1}`),
+            input: String(tc?.input ?? ''),
+            expectedOutput: String(tc?.expectedOutput ?? ''),
+            isHidden: Boolean(tc?.isHidden),
+          }));
+        const maxMarks = Math.max(1, Number(req.body?.maxMarks) || 10);
+        const outcome = await runCodeAgainstTestCases(
+          code,
+          language,
+          adHocCases,
+          maxMarks,
+          false
+        );
+        res.json(outcome);
+        return;
+      }
+
+      res.status(400).json({
+        ok: false,
+        error: 'Please provide a questionId or switch to Custom Input mode.',
+      });
+    } catch (err) {
+      console.error('[ExamFlow] Code runner error:', err);
+      res.status(500).json({
+        ok: false,
+        error: 'Code compiler service encountered an error. Please try again.',
+      });
+    }
+  });
 
   // PDF Question Paper Text Extraction API using Mozilla pdfjs-dist (Admin-only + rate-limited)
   app.post('/api/parse-pdf', async (req, res) => {
@@ -2030,6 +2245,7 @@ async function startServer() {
 
       res.json({
         ok: true,
+        token,
         user: buildStudentUserProfile(student),
       });
     } catch {
@@ -2072,13 +2288,18 @@ async function startServer() {
   app.post('/api/auth/student/logout', (req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const authHeader = String(req.headers.authorization || '').trim();
+      const hasBearer = authHeader.toLowerCase().startsWith('bearer ');
       const cookieToken = parseCookieValue(
         req.headers.cookie,
         STUDENT_SESSION_COOKIE
       );
-      if (cookieToken && !verifyCookieCsrf(req)) {
+      if (!hasBearer && cookieToken && !verifyCookieCsrf(req)) {
         res.status(403).json({ ok: false, error: 'Cross-site logout request blocked.' });
         return;
+      }
+      if (hasBearer) {
+        adminAuth.revokeStudentSessionToken(authHeader.slice(7).trim());
       }
       if (cookieToken) {
         adminAuth.revokeStudentSessionToken(cookieToken);
@@ -2144,6 +2365,15 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({ ok: true });
+  });
+
+  // Public Native Compiler Capabilities API (exposes live GCC/G++/Python/Node/SQL versions, no host paths)
+  app.get('/api/compilers', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({
+      ok: true,
+      compilers: getNativeCompilerCapabilities(),
+    });
   });
 
   const applyServerTimedAutoPublish = () => {
@@ -2375,24 +2605,26 @@ async function startServer() {
             ? [...nextState.certificates]
             : [];
           const incomingOwnAttempts: any[] = Array.isArray(incomingState.attempts)
-            ? incomingState.attempts
-                .filter((a: any) => String(a?.studentId || '') === verifiedId)
-                .map((att: any) => {
-                  const prev = existingAttempts.find(
-                    (e: any) => String(e?.id || '') === String(att?.id || '')
-                  );
-                  return gradeStudentAttemptAuthoritatively(
-                    {
-                      ...att,
-                      studentId: verifiedId,
-                      studentName: canonicalStudent.name,
-                      studentRegId: canonicalStudent.studentId,
-                      studentEmail: canonicalStudent.email,
-                    },
-                    prev,
-                    nextState
-                  );
-                })
+            ? await Promise.all(
+                incomingState.attempts
+                  .filter((a: any) => String(a?.studentId || '') === verifiedId)
+                  .map((att: any) => {
+                    const prev = existingAttempts.find(
+                      (e: any) => String(e?.id || '') === String(att?.id || '')
+                    );
+                    return gradeStudentAttemptAuthoritatively(
+                      {
+                        ...att,
+                        studentId: verifiedId,
+                        studentName: canonicalStudent.name,
+                        studentRegId: canonicalStudent.studentId,
+                        studentEmail: canonicalStudent.email,
+                      },
+                      prev,
+                      nextState
+                    );
+                  })
+              )
             : [];
 
           if (incomingOwnAttempts.length > 0) {
@@ -2407,11 +2639,12 @@ async function startServer() {
               true
             );
 
-            // Auto-issue merit certificate on the server for any passed graded attempt
+            // Auto-issue merit certificate on the server for any passed graded attempt (unless revoked by admin)
             for (const att of incomingOwnAttempts) {
               if (
                 att.passed &&
                 (att.status === 'submitted' || att.status === 'published') &&
+                !deletedSet.has(`cert-revoked:${att.id}`) &&
                 !existingCertificates.some((c: any) => c?.attemptId === att.id)
               ) {
                 const grade =

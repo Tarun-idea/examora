@@ -5,6 +5,7 @@ import {
   STARTER_CODE_TEMPLATES,
   getDeterministicQuestionOrder,
   evaluateProgrammingSubmission,
+  applyLiveCompilerMetadata,
 } from '../utils/examLogic.ts';
 import { UiThemeId, resolveUiTheme } from '../utils/uiThemes.ts';
 
@@ -178,6 +179,7 @@ export interface Question {
   outputFormat?: string;
   constraints?: string;
   testCases?: TestCase[];
+  hiddenTestCaseCount?: number;
   updatedAtMs?: number;
 }
 
@@ -884,8 +886,9 @@ class ExamStore {
   private lastIssuedTs = 0;
   private syncInFlight = false;
   private lastRemoteApiUpdatedAt = -1;
-  // Server-verified Admin Bearer token held strictly in memory (never in localStorage or sessionStorage)
+  // Server-verified Admin & Student Bearer tokens held strictly in memory (never in localStorage or sessionStorage)
   private adminSessionToken: string | null = null;
+  private studentSessionToken: string | null = null;
   // Set to true when server verifies the persistent HttpOnly Admin or Student session cookie
   private adminCookieAuthenticated = false;
   private studentCookieAuthenticated = false;
@@ -897,6 +900,26 @@ class ExamStore {
     this.state = this.loadFromStorage();
     if (typeof window !== 'undefined') {
       this.initCrossDeviceSync();
+      void this.hydrateCompilerCapabilities();
+    }
+  }
+
+  private async hydrateCompilerCapabilities() {
+    try {
+      const resp = await fetch('/api/compilers', {
+        method: 'GET',
+        headers: { 'X-Requested-With': 'ExamFlow-Client' },
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data?.ok && Array.isArray(data.compilers)) {
+        const changed = applyLiveCompilerMetadata(data.compilers);
+        if (changed) {
+          this.notify();
+        }
+      }
+    } catch {
+      // Keep default C23/C++23 labels if server metadata endpoint is temporarily unreachable
     }
   }
 
@@ -908,7 +931,7 @@ class ExamStore {
     return this.adminSessionHintOnBoot || this.studentSessionHintOnBoot;
   }
 
-  private getAdminAuthHeaders(includeJson = true): Record<string, string> {
+  public getAdminAuthHeaders(includeJson = true): Record<string, string> {
     const headers: Record<string, string> = {
       'X-Requested-With': 'ExamFlow-Client',
     };
@@ -921,8 +944,26 @@ class ExamStore {
     return headers;
   }
 
+  private getActiveAuthHeaders(includeJson = true): Record<string, string> {
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'ExamFlow-Client',
+    };
+    if (includeJson) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const token = this.adminSessionToken || this.studentSessionToken;
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  }
+
   private hasActiveAdminAuth(): boolean {
     return Boolean(this.adminSessionToken || this.adminCookieAuthenticated);
+  }
+
+  private hasActiveStudentAuth(): boolean {
+    return Boolean(this.studentSessionToken || this.studentCookieAuthenticated);
   }
 
   /**
@@ -1178,11 +1219,15 @@ class ExamStore {
     if (this.syncInFlight && !pushBackIfLocalHasData) return;
     this.syncInFlight = true;
     try {
+      const stateHeaders: Record<string, string> = {
+        Accept: 'application/json',
+        ...this.getActiveAuthHeaders(false),
+      };
       const apiRes = await this.fetchApiWithRetry(
         '/api/state',
         {
           method: 'GET',
-          headers: { Accept: 'application/json' },
+          headers: stateHeaders,
           cache: 'no-store',
         },
         2
@@ -1288,7 +1333,7 @@ class ExamStore {
           this.applyRemoteState(apiRes.state);
         }
       } else {
-        if (!this.studentCookieAuthenticated) {
+        if (!this.hasActiveStudentAuth()) {
           return;
         }
         const selfId = this.state.currentUser.id;
@@ -1296,10 +1341,7 @@ class ExamStore {
           '/api/state/sync',
           {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'ExamFlow-Client',
-            },
+            headers: this.getActiveAuthHeaders(true),
             body: JSON.stringify({
               role: 'student',
               state: {
@@ -1313,6 +1355,7 @@ class ExamStore {
         ).catch(() => null);
 
         if (apiRaw && apiRaw.status === 401) {
+          this.studentSessionToken = null;
           this.studentCookieAuthenticated = false;
           this.state.isAuthenticated = false;
           this.saveToStorage();
@@ -1882,6 +1925,7 @@ class ExamStore {
       };
     }
 
+    this.studentSessionToken = typeof data.token === 'string' ? data.token : null;
     this.studentCookieAuthenticated = true;
     this.adminCookieAuthenticated = false;
     this.adminSessionToken = null;
@@ -2134,7 +2178,9 @@ class ExamStore {
       this.studentCookieAuthenticated ||
       this.state.currentUser.role === 'student';
 
+    const studentTokenToRevoke = this.studentSessionToken;
     this.adminSessionToken = null;
+    this.studentSessionToken = null;
     this.adminCookieAuthenticated = false;
     this.studentCookieAuthenticated = false;
     this.adminSessionHintOnBoot = false;
@@ -2156,10 +2202,16 @@ class ExamStore {
         }).catch(() => {});
       }
       if (wasStudent) {
+        const headers: Record<string, string> = {
+          'X-Requested-With': 'ExamFlow-Client',
+        };
+        if (studentTokenToRevoke) {
+          headers.Authorization = `Bearer ${studentTokenToRevoke}`;
+        }
         void fetch('/api/auth/student/logout', {
           method: 'POST',
           credentials: 'include',
-          headers: { 'X-Requested-With': 'ExamFlow-Client' },
+          headers,
         }).catch(() => {});
       }
       try {
@@ -3128,6 +3180,183 @@ class ExamStore {
     return this.state.attempts.find((a) => a.id === attemptId) || submitted;
   }
 
+  /**
+   * Compiles and runs source code on the server using the real native compiler
+   * (GCC for C, G++ for C++, Python 3, Node.js, TypeScript) against canonical test cases.
+   */
+  public async runCodeTestCases(params: {
+    code: string;
+    language: ProgrammingLanguage;
+    questionId?: string;
+    testCases?: TestCase[];
+    maxMarks?: number;
+  }): Promise<{
+    ok: boolean;
+    compiled: boolean;
+    compilerLabel: string;
+    results: TestCaseResult[];
+    awardedMarks: number;
+    maxMarks: number;
+    passedCount: number;
+    totalCount: number;
+    compilationError?: string;
+    error?: string;
+  }> {
+    try {
+      const headers = this.getActiveAuthHeaders(true);
+      const res = await this.fetchApiWithRetry(
+        '/api/code/run',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            mode: 'testcases',
+            code: params.code,
+            language: params.language,
+            questionId: params.questionId,
+            testCases: params.testCases,
+            maxMarks: params.maxMarks,
+          }),
+        },
+        2
+      );
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && typeof data === 'object' && Array.isArray(data.results)) {
+        return {
+          ok: true,
+          compiled: Boolean(data.compiled),
+          compilerLabel: String(data.compilerLabel || 'Native Compiler'),
+          results: data.results as TestCaseResult[],
+          awardedMarks: Number(data.awardedMarks || 0),
+          maxMarks: Number(data.maxMarks || params.maxMarks || 10),
+          passedCount: Number(
+            data.passedCount ??
+              (data.results as TestCaseResult[]).filter((r) => r.passed).length
+          ),
+          totalCount: Number(data.totalCount ?? data.results.length),
+          compilationError:
+            typeof data.compilationError === 'string' && data.compilationError
+              ? data.compilationError
+              : undefined,
+        };
+      }
+      const errMsg =
+        typeof data?.error === 'string' && data.error
+          ? data.error
+          : res.status === 401
+          ? 'Your session expired. Please save and sign in again to run the compiler.'
+          : 'Compiler server could not execute your code. Please click Compile & Run Tests again.';
+      return {
+        ok: false,
+        compiled: false,
+        compilerLabel: 'Compiler Service',
+        results: [],
+        awardedMarks: 0,
+        maxMarks: Number(params.maxMarks || 10),
+        passedCount: 0,
+        totalCount: 0,
+        compilationError: errMsg,
+        error: errMsg,
+      };
+    } catch {
+      const errMsg =
+        'Unable to reach the compiler server. Please check your connection and click Compile & Run Tests again.';
+      return {
+        ok: false,
+        compiled: false,
+        compilerLabel: 'Compiler Service',
+        results: [],
+        awardedMarks: 0,
+        maxMarks: Number(params.maxMarks || 10),
+        passedCount: 0,
+        totalCount: 0,
+        compilationError: errMsg,
+        error: errMsg,
+      };
+    }
+  }
+
+  /**
+   * Compiles and runs source code on the server with custom stdin input.
+   */
+  public async runCodeCustomInput(params: {
+    code: string;
+    language: ProgrammingLanguage;
+    customInput: string;
+    questionId?: string;
+  }): Promise<{
+    ok: boolean;
+    compiled: boolean;
+    compilerLabel: string;
+    stdout: string;
+    stderr: string;
+    exitCode: number | null;
+    timedOut: boolean;
+    executionTimeMs: number;
+    compilationError?: string;
+    error?: string;
+  }> {
+    try {
+      const headers = this.getActiveAuthHeaders(true);
+      const res = await this.fetchApiWithRetry(
+        '/api/code/run',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            mode: 'custom',
+            code: params.code,
+            language: params.language,
+            questionId: params.questionId,
+            customInput: params.customInput,
+          }),
+        },
+        2
+      );
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && typeof data === 'object') {
+        return {
+          ok: true,
+          compiled: Boolean(data.compiled),
+          compilerLabel: String(data.compilerLabel || 'Native Compiler'),
+          stdout: String(data.stdout || ''),
+          stderr: String(data.stderr || ''),
+          exitCode: typeof data.exitCode === 'number' ? data.exitCode : null,
+          timedOut: Boolean(data.timedOut),
+          executionTimeMs: Number(data.executionTimeMs || 0),
+          compilationError:
+            typeof data.compilationError === 'string' && data.compilationError
+              ? data.compilationError
+              : undefined,
+        };
+      }
+      return {
+        ok: false,
+        compiled: false,
+        compilerLabel: 'Compiler Service',
+        stdout: '',
+        stderr: String(data?.error || 'Could not reach compiler server.'),
+        exitCode: 1,
+        timedOut: false,
+        executionTimeMs: 0,
+        compilationError: String(data?.error || 'Could not reach compiler server.'),
+        error: String(data?.error || 'Could not reach compiler server.'),
+      };
+    } catch {
+      return {
+        ok: false,
+        compiled: false,
+        compilerLabel: 'Compiler Service',
+        stdout: '',
+        stderr: 'Could not reach the compiler server. Please check your connection and try again.',
+        exitCode: 1,
+        timedOut: false,
+        executionTimeMs: 0,
+        compilationError: 'Could not reach the compiler server.',
+      };
+    }
+  }
+
   // =========================================================
   // ADMIN EVALUATION, GRADING & RESULT PUBLICATION
   // =========================================================
@@ -3420,6 +3649,72 @@ class ExamStore {
       `Student profile updated by ${safePatch.name || this.state.currentUser.name}`
     );
     this.notify(isAdmin ? 'admin' : 'student');
+  }
+
+  public deleteAttempt(attemptId: string): boolean {
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+      return false;
+    }
+    const target = this.state.attempts.find((a) => a.id === attemptId);
+    if (!target) return false;
+
+    const linkedCertIds = this.state.certificates
+      .filter((c) => c.attemptId === attemptId)
+      .map((c) => c.id);
+    this.markDeleted([attemptId, ...linkedCertIds]);
+    this.state.attempts = this.state.attempts.filter((a) => a.id !== attemptId);
+    if (linkedCertIds.length > 0) {
+      const certSet = new Set(linkedCertIds);
+      this.state.certificates = this.state.certificates.filter(
+        (c) => !certSet.has(c.id)
+      );
+    }
+    this.logActivity(
+      'result',
+      `Removed evaluation & result record for ${target.studentName} (${target.examTitle})`
+    );
+    this.notify('admin');
+    return true;
+  }
+
+  public isCertificateRevoked(attemptId: string): boolean {
+    if (!attemptId) return false;
+    return Boolean(this.state.deletedIds?.includes(`cert-revoked:${attemptId}`));
+  }
+
+  public deleteCertificate(certificateId: string, attemptId?: string): boolean {
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+      return false;
+    }
+    const target = this.state.certificates.find(
+      (c) =>
+        c.id === certificateId ||
+        (attemptId ? c.attemptId === attemptId : false)
+    );
+    const resolvedAttemptId = target?.attemptId || attemptId || '';
+    if (!target && !resolvedAttemptId) return false;
+
+    const idsToTombstone: string[] = [];
+    if (certificateId) idsToTombstone.push(certificateId);
+    if (target?.id && target.id !== certificateId) idsToTombstone.push(target.id);
+    if (resolvedAttemptId) {
+      idsToTombstone.push(`cert-revoked:${resolvedAttemptId}`);
+    }
+    this.markDeleted(idsToTombstone);
+    this.state.certificates = this.state.certificates.filter(
+      (c) =>
+        c.id !== certificateId &&
+        (!target || c.id !== target.id) &&
+        (!resolvedAttemptId || c.attemptId !== resolvedAttemptId)
+    );
+    this.logActivity(
+      'result',
+      `Deleted certificate ${target?.certificateNumber || certificateId}${
+        target?.studentName ? ` for ${target.studentName}` : ''
+      }`
+    );
+    this.notify('admin');
+    return true;
   }
 
   public deleteViolation(violationId: string) {

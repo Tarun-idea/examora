@@ -1187,6 +1187,263 @@ test('Student scrypt password hashing, signed student sessions, URL sanitization
   assert.equal(limiter.check('10.0.0.2').allowed, true);
 });
 
+test('serverCodeRunner compiles real C/C++/Python/JS code, catches syntax errors, redacts hidden cases, and blocks unsafe calls', async () => {
+  const { runCodeAgainstTestCases, runCodeWithCustomInput } = await import(
+    '../../serverCodeRunner.ts'
+  );
+
+  // 1. Real C compilation & execution with arbitrary student variable names (not regex matched!)
+  const realCCode = `
+#include <stdio.h>
+int main() {
+    int alpha, beta;
+    if (scanf("%d %d", &alpha, &beta) == 2) {
+        printf("%d\\n", alpha * 2 + beta);
+    }
+    return 0;
+}
+`;
+  const cRes = await runCodeAgainstTestCases(
+    realCCode,
+    'c',
+    [
+      { id: 't1', input: '5 3', expectedOutput: '13', isHidden: false },
+      { id: 't2', input: '10 7', expectedOutput: '27', isHidden: true },
+    ],
+    20,
+    true
+  );
+  assert.equal(cRes.compiled, true);
+  assert.equal(cRes.passedCount, 2);
+  assert.equal(cRes.awardedMarks, 20);
+  assert.equal(cRes.results[0].actualOutput, '13');
+  // Hidden test case input/expectedOutput must be redacted for students
+  assert.equal(cRes.results[1].isHidden, true);
+  assert.equal(cRes.results[1].input, 'Hidden');
+  assert.equal(cRes.results[1].expectedOutput, 'Hidden');
+  assert.equal(cRes.results[1].passed, true);
+
+  // 2. Real GCC syntax error is reported cleanly without leaking /tmp paths
+  const brokenC = `#include <stdio.h>\nint main() { int x = 5\n return 0; }`;
+  const brokenRes = await runCodeAgainstTestCases(
+    brokenC,
+    'c',
+    [{ id: 't1', input: '', expectedOutput: '5', isHidden: false }],
+    10,
+    true
+  );
+  assert.equal(brokenRes.compiled, false);
+  assert.equal(brokenRes.awardedMarks, 0);
+  assert.ok(brokenRes.compilationError && brokenRes.compilationError.includes('error:'));
+  assert.ok(!brokenRes.compilationError.includes('/tmp/ef-run-'));
+
+  // 3. Real Python 3 custom input execution
+  const pyCustom = await runCodeWithCustomInput(
+    `nums = list(map(int, input().split()))\nprint(sum(x*x for x in nums))`,
+    'python',
+    '2 3 4'
+  );
+  assert.equal(pyCustom.compiled, true);
+  assert.equal(pyCustom.exitCode, 0);
+  assert.equal(pyCustom.stdout, '29');
+
+  // 4. Real C++ compilation & slash-delimited multi-line output comparison
+  const cppTriangle = `
+#include <iostream>
+using namespace std;
+int main() {
+    for (int row = 1; row <= 3; row++) {
+        for (int col = 1; col <= row; col++) {
+            cout << col << (col < row ? " " : "");
+        }
+        cout << "\\n";
+    }
+    return 0;
+}
+`;
+  const cppRes = await runCodeAgainstTestCases(
+    cppTriangle,
+    'cpp',
+    [{ id: 't1', input: '-', expectedOutput: '1 / 1 2 / 1 2 3', isHidden: false }],
+    10,
+    false
+  );
+  assert.equal(cppRes.compiled, true);
+  assert.equal(cppRes.passedCount, 1);
+
+  // 5. Sandbox safety blocks dangerous system calls
+  const unsafeRes = await runCodeWithCustomInput(
+    `#include <stdlib.h>\nint main() { system("whoami"); return 0; }`,
+    'c',
+    ''
+  );
+  assert.equal(unsafeRes.compiled, false);
+  assert.ok(unsafeRes.compilationError?.includes('Sandbox Security Restriction'));
+});
+
+test('serverCodeRunner natively executes SQL via Node SQLite and rejects non-native languages cleanly', async () => {
+  const { runCodeAgainstTestCases, runCodeWithCustomInput } = await import(
+    '../../serverCodeRunner.ts'
+  );
+  const {
+    NATIVE_COMPILER_LANGUAGES,
+    normalizeToNativeLanguage,
+    getLanguageDisplayLabel,
+  } = await import('./examLogic.ts');
+
+  assert.deepEqual(
+    NATIVE_COMPILER_LANGUAGES.map((l) => l.id),
+    ['c', 'cpp', 'python', 'javascript', 'typescript', 'sql']
+  );
+  assert.equal(normalizeToNativeLanguage('python'), 'python');
+  assert.equal(normalizeToNativeLanguage('java'), 'c');
+  assert.ok(getLanguageDisplayLabel('sql').includes('SQL'));
+
+  // 1. SQL with DDL/DML setup in stdin
+  const sqlRes = await runCodeAgainstTestCases(
+    `SELECT name, score FROM students WHERE score >= 80 ORDER BY score DESC;`,
+    'sql',
+    [
+      {
+        id: 'sql-1',
+        input:
+          "CREATE TABLE students (name TEXT, score INT); INSERT INTO students VALUES ('Asha', 92), ('Bala', 71), ('Charu', 85);",
+        expectedOutput: 'Asha 92\nCharu 85',
+        isHidden: false,
+      },
+      {
+        id: 'sql-2',
+        input:
+          "CREATE TABLE students (name TEXT, score INT); INSERT INTO students VALUES ('Dev', 80), ('Esha', 60);",
+        expectedOutput: 'Dev 80',
+        isHidden: true,
+      },
+    ],
+    20,
+    true
+  );
+  assert.equal(sqlRes.compiled, true);
+  assert.equal(sqlRes.passedCount, 2);
+  assert.equal(sqlRes.awardedMarks, 20);
+  assert.equal(sqlRes.results[1].input, 'Hidden');
+
+  // 2. SQL with numeric stdin auto-loaded into input_values
+  const sqlSum = await runCodeWithCustomInput(
+    `SELECT CAST(SUM(num) AS INTEGER) FROM input_values;`,
+    'sql',
+    '10 20 30'
+  );
+  assert.equal(sqlSum.compiled, true);
+  assert.equal(sqlSum.exitCode, 0);
+  assert.equal(sqlSum.stdout, '60');
+
+  // 3. Unsupported non-native language returns clear error (no silent simulation)
+  const javaRes = await runCodeWithCustomInput(
+    `public class Main { public static void main(String[] args) {} }`,
+    'java',
+    ''
+  );
+  assert.equal(javaRes.compiled, false);
+  assert.ok(javaRes.compilationError?.includes('Native compiler is not available'));
+});
+
+test('parseQuestionsFromText cleanly parses 50 pasted questions at once without mis-splitting MCQ options', () => {
+  const chunks: string[] = [];
+  const answerCycle = ['A', 'B', 'C', 'D'] as const;
+  for (let i = 1; i <= 50; i++) {
+    const ans = answerCycle[(i - 1) % 4];
+    chunks.push(
+      [
+        `${i}. What is the best algorithm step for problem #${i}?`,
+        `a) Find the optimal element in O(log n)`,
+        `b) Sort the array with merge sort`,
+        `c) Reverse the linked list iteratively`,
+        `d) Print all visited nodes in BFS order`,
+        `Answer: ${ans}`,
+      ].join('\n')
+    );
+  }
+  const pasted50 = chunks.join('\n\n');
+  const parsed = parseQuestionsFromText(pasted50);
+  assert.equal(parsed.length, 50);
+  assert.equal(parsed[0].type, 'mcq');
+  assert.equal(parsed[0].optA, 'Find the optimal element in O(log n)');
+  assert.equal(parsed[0].correctOpt, 'opt-a');
+  assert.equal(parsed[1].correctOpt, 'opt-b');
+  assert.equal(parsed[49].type, 'mcq');
+  assert.ok(parsed[49].text.includes('problem #50'));
+  assert.equal(parsed[49].correctOpt, 'opt-b');
+});
+
+test('mergeSharedPlatformState permanently honors deletedIds for deleted attempts and linked certificates', async () => {
+  const { mergeSharedPlatformState } = await import('../services/examStore.ts');
+  const merged = mergeSharedPlatformState(
+    {
+      attempts: [
+        {
+          id: 'att-del-1',
+          examId: 'exam-1',
+          examTitle: 'Midterm',
+          subjectName: 'C',
+          studentId: 'stu-1',
+          studentName: 'Asha',
+          studentRegId: '2026',
+          studentEmail: 'asha@test.edu',
+          startedAt: '2026-11-10T10:00:00.000Z',
+          status: 'submitted',
+          questionOrder: [],
+          markedForReview: [],
+          answers: {},
+          mcqScore: 10,
+          descriptiveScore: 0,
+          codingScore: 0,
+          totalScore: 10,
+          maxScore: 10,
+          percentage: 100,
+          passed: true,
+          violationCount: 0,
+          updatedAtMs: 1000,
+        },
+      ],
+      certificates: [
+        {
+          id: 'cert-auto-att-del-1',
+          certificateNumber: 'EF-2026-001',
+          attemptId: 'att-del-1',
+          examId: 'exam-1',
+          examTitle: 'Midterm',
+          subjectName: 'C',
+          studentId: 'stu-1',
+          studentName: 'Asha',
+          studentRegId: '2026',
+          section: 'A',
+          score: 10,
+          maxScore: 10,
+          percentage: 100,
+          grade: 'A+ (Distinction)',
+          issuedAt: '2026-11-10',
+          publishedToStudent: true,
+          updatedAtMs: 1000,
+        },
+      ],
+    },
+    {
+      deletedIds: ['att-del-1', 'cert-auto-att-del-1'],
+      deletedTimestamps: {
+        'att-del-1': 2000,
+        'cert-auto-att-del-1': 2000,
+      },
+      attempts: [],
+      certificates: [],
+    }
+  );
+  assert.equal(merged.attempts.some((a) => a.id === 'att-del-1'), false);
+  assert.equal(
+    merged.certificates.some((c) => c.id === 'cert-auto-att-del-1'),
+    false
+  );
+});
+
 
 
 

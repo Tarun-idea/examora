@@ -1,17 +1,41 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default deny catch-all
+    // Global default-deny safety net
     match /{document=**} {
       allow read, write: if false;
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function incoming() {
       return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        isEmailVerified() &&
+        (
+          request.auth.token.email == 'tarunkumarv2008@gmail.com' ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
     }
 
     function isValidSyncState(data) {
@@ -23,23 +47,84 @@ service cloud.firestore {
         data.payloadJson.size() <= 950000;
     }
 
-    // Cross-device ExamFlow state synchronization (supports Student ID login across devices without requiring Google OAuth)
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'isActive']) &&
+        data.keys().hasOnly([
+          'uid',
+          'name',
+          'email',
+          'role',
+          'department',
+          'year',
+          'isActive',
+          'createdAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.role in ['admin', 'student'] &&
+        data.isActive is bool &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 100)) &&
+        (!('year' in data) || (data.year is string && data.year.size() <= 20)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
+    }
+
+    // Read-only admin RBAC registry (never client-writable)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // Admin-only ExamFlow state mirror (all student & faculty runtime traffic flows through authenticated Express APIs)
     match /examflow_sync/{docId} {
-      allow get: if isValidId(docId);
-      allow create: if isValidId(docId) && isValidSyncState(incoming());
-      allow update: if isValidId(docId) && isValidSyncState(incoming());
+      allow get: if isSignedIn() && isValidId(docId) && isAdmin();
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isEmailVerified() &&
+        isValidId(docId) &&
+        isValidSyncState(incoming()) &&
+        isAdmin();
+      allow update: if isSignedIn() &&
+        isEmailVerified() &&
+        isValidId(docId) &&
+        isValidSyncState(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt', 'payloadJson']) &&
+        isAdmin();
       allow delete: if false;
     }
 
+    // Owner- or Admin-scoped user profiles (no self-assigned admin role, no cross-user PII reads)
     match /users/{userId} {
-      allow get: if isValidId(userId);
-      allow create, update: if isValidId(userId) &&
-        incoming().keys().hasAll(['uid', 'name', 'email', 'role', 'isActive']) &&
-        incoming().uid is string && incoming().uid.size() <= 128 &&
-        incoming().name is string && incoming().name.size() <= 100 &&
-        incoming().email is string && incoming().email.size() <= 120 &&
-        incoming().role in ['admin', 'student'] &&
-        incoming().isActive is bool;
+      allow get: if isSignedIn() &&
+        isValidId(userId) &&
+        (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isEmailVerified() &&
+        isValidId(userId) &&
+        isValidUser(incoming()) &&
+        (
+          (
+            request.auth.uid == userId &&
+            incoming().uid == request.auth.uid &&
+            incoming().role == 'student'
+          ) ||
+          isAdmin()
+        );
+      allow update: if isSignedIn() &&
+        isEmailVerified() &&
+        isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        (
+          (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'year'])
+          ) ||
+          isAdmin()
+        );
       allow delete: if false;
     }
   }
