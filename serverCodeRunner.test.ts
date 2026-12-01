@@ -88,13 +88,126 @@ int main(){
   assert.match(outcome.compilerLabel, /^GCC \d+\.\d+ \(C23 Native\)$/);
 });
 
-test('Compiler missing: reports unavailable honestly and returns clear config error before spawn (no fake GCC 12.2 or raw ENOENT)', async () => {
+test('Published Node-only runtime (no gcc/g++/python3): built-in sandbox fallback runs C, C++, and Python cleanly with honest labels', async () => {
   configureToolchainsForTests({
     candidates: {
       c: ['/nonexistent/gcc-15', '/nonexistent/gcc'],
       cpp: ['/nonexistent/g++-15', '/nonexistent/g++'],
       python: ['/nonexistent/python3'],
     },
+  });
+  try {
+    const caps = getNativeCompilerCapabilities();
+    const cCap = caps.find((c) => c.id === 'c')!;
+    const cppCap = caps.find((c) => c.id === 'cpp')!;
+    const pyCap = caps.find((c) => c.id === 'python')!;
+
+    assert.equal(cCap.available, true);
+    assert.equal(cCap.compilerLabel, 'C (Built-in Sandbox)');
+    assert.ok(!/GCC 12\.2/i.test(cCap.compilerLabel), 'Must not fake GCC 12.2 when using sandbox');
+
+    assert.equal(cppCap.available, true);
+    assert.equal(cppCap.compilerLabel, 'C++ (Built-in Sandbox)');
+
+    assert.equal(pyCap.available, true);
+    assert.equal(pyCap.compilerLabel, 'Python 3 (WASM Sandbox)');
+
+    // 1. Exact student Hello World C fixture (previously failed with spawn /usr/bin/gcc ENOENT)
+    const helloWorldC = `#include<stdio.h>
+int main(){
+    printf("Hello, World!\\n");
+    return 0;
+}`;
+    const helloRes = await runCodeAgainstTestCases(
+      helloWorldC,
+      'c',
+      [{ id: 'tc-1', input: '-', expectedOutput: 'Hello, World!', isHidden: false }],
+      10,
+      false
+    );
+    assert.equal(helloRes.ok, true);
+    assert.equal(helloRes.compiled, true, helloRes.compilationError);
+    assert.equal(helloRes.passedCount, 1);
+    assert.equal(helloRes.results[0]?.actualOutput, 'Hello, World!');
+    assert.equal(helloRes.compilerLabel, 'C (Built-in Sandbox)');
+
+    // 2. C arrays + scanf(&a[i]) + float formatting + void main()
+    const arraySumC = `#include <stdio.h>
+void main() {
+    int n, a[50], sum = 0;
+    scanf("%d", &n);
+    for (int i = 0; i < n; i++) {
+        scanf("%d", &a[i]);
+        sum += a[i];
+    }
+    double avg = (double)sum / n;
+    printf("Sum = %d, Avg = %.2f\\n", sum, avg);
+}`;
+    const arrRes = await runCodeAgainstTestCases(
+      arraySumC,
+      'c',
+      [
+        { id: 'tc-a', input: '4\n10 20 30 40', expectedOutput: 'Sum = 100, Avg = 25.00', isHidden: false },
+        { id: 'tc-b', input: '3\n1 2 4', expectedOutput: 'Sum = 7, Avg = 2.33', isHidden: true },
+      ],
+      10,
+      false
+    );
+    assert.equal(arrRes.compiled, true, arrRes.compilationError);
+    assert.equal(arrRes.passedCount, 2, JSON.stringify(arrRes.results));
+
+    // 3. C syntax error reported cleanly (no ENOENT)
+    const badC = await runCodeWithCustomInput('#include <stdio.h>\nint main(){ printf("oops" return 0; }', 'c', '');
+    assert.equal(badC.compiled, false);
+    assert.ok(badC.compilationError && !/ENOENT/i.test(badC.compilationError));
+
+    // 4. C infinite loop terminates cleanly via timeout
+    const loopC = await runCodeWithCustomInput('#include <stdio.h>\nint main(){ while(1){} return 0; }', 'c', '');
+    assert.equal(loopC.timedOut, true);
+    assert.match(loopC.stderr, /Time Limit Exceeded/i);
+
+    // 5. C++ cin/cout
+    const cppRes = await runCodeAgainstTestCases(
+      `#include <iostream>\nusing namespace std;\nint main(){ int x, y; cin >> x >> y; cout << x * y << endl; return 0; }`,
+      'cpp',
+      [{ id: 'tc-cpp', input: '6 7', expectedOutput: '42', isHidden: false }],
+      10,
+      false
+    );
+    assert.equal(cppRes.compiled, true, cppRes.compilationError);
+    assert.equal(cppRes.passedCount, 1);
+
+    // 6. Python 3 WASM (Pyodide) runs stdin/stdout + catches SyntaxError
+    const pyRes = await runCodeAgainstTestCases(
+      `a = int(input())\nb = int(input())\nprint(a + b)`,
+      'python',
+      [
+        { id: 'tc-p1', input: '12\n30', expectedOutput: '42', isHidden: false },
+        { id: 'tc-p2', input: '-5\n9', expectedOutput: '4', isHidden: true },
+      ],
+      10,
+      false
+    );
+    assert.equal(pyRes.compiled, true, pyRes.compilationError);
+    assert.equal(pyRes.passedCount, 2, JSON.stringify(pyRes.results));
+    assert.equal(pyRes.compilerLabel, 'Python 3 (WASM Sandbox)');
+
+    const badPy = await runCodeWithCustomInput('def broken(\n  print(1)', 'python', '');
+    assert.equal(badPy.compiled, false);
+    assert.match(badPy.compilationError || '', /SyntaxError/i);
+  } finally {
+    resetDetectedToolchainsCache();
+  }
+});
+
+test('Compiler missing (native & fallback disabled): reports unavailable honestly and returns clear config error before spawn (no fake GCC 12.2 or raw ENOENT)', async () => {
+  configureToolchainsForTests({
+    candidates: {
+      c: ['/nonexistent/gcc-15', '/nonexistent/gcc'],
+      cpp: ['/nonexistent/g++-15', '/nonexistent/g++'],
+      python: ['/nonexistent/python3'],
+    },
+    disableFallback: true,
   });
   try {
     const caps = getNativeCompilerCapabilities();

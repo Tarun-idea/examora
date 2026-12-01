@@ -3,10 +3,14 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
+import { fileURLToPath } from 'url';
 import { transform as esbuildTransform } from 'esbuild';
 import type { ProgrammingLanguage, TestCase, TestCaseResult } from './src/utils/examLogic.ts';
 
 const nodeRequire = createRequire(import.meta.url);
+const SANDBOX_WORKER_PATH = fileURLToPath(
+  new URL('./serverSandboxWorker.mjs', import.meta.url)
+);
 
 const MAX_CODE_BYTES = 64 * 1024; // 64 KB source code limit
 const MAX_STDIN_BYTES = 64 * 1024; // 64 KB stdin limit
@@ -52,6 +56,7 @@ export interface CompilerCapabilityInfo {
 
 interface DetectedNativeBinary {
   available: boolean;
+  mode: 'native' | 'sandbox' | 'unavailable';
   binaryPath: string | null;
   majorVersion: number | null;
   fullVersion: string | null;
@@ -66,6 +71,18 @@ interface DetectedNativeBinary {
 export interface ToolchainProbeOverrides {
   env?: NodeJS.ProcessEnv;
   candidates?: Partial<Record<'c' | 'cpp' | 'python', string[]>>;
+  disableFallback?: boolean;
+}
+
+function isSandboxPackageAvailable(pkgName: 'JSCPP' | 'pyodide'): boolean {
+  if (!fs.existsSync(SANDBOX_WORKER_PATH)) return false;
+  if (!process.execPath || !isExecutableAbsoluteFile(process.execPath)) return false;
+  try {
+    nodeRequire.resolve(pkgName);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export const ALLOWED_C_STANDARDS = new Set<string>([
@@ -274,6 +291,7 @@ function detectGccFamilyBinary(
     const standardLabel = formatStandardLabel(standardFlag, isCpp);
     return {
       available: true,
+      mode: 'native',
       binaryPath: cand,
       majorVersion,
       fullVersion: ver,
@@ -286,8 +304,25 @@ function detectGccFamilyBinary(
     };
   }
 
+  if (!overrides?.disableFallback && isSandboxPackageAvailable('JSCPP')) {
+    return {
+      available: true,
+      mode: 'sandbox',
+      binaryPath: null,
+      majorVersion: null,
+      fullVersion: 'JSCPP 2.0',
+      shortVersion: '2.0',
+      standardFlag: null,
+      standardLabel: isCpp ? 'C++ Sandbox' : 'C Sandbox',
+      compilerLabel: `${langName} (Built-in Sandbox)`,
+      uiLabel: `${langName} (Built-in Sandbox)`,
+      unavailableReason: null,
+    };
+  }
+
   return {
     available: false,
+    mode: 'unavailable',
     binaryPath: null,
     majorVersion: null,
     fullVersion: null,
@@ -343,6 +378,7 @@ function detectPythonBinary(
       parts.length >= 2 ? `${parts[0]}.${parts[1]}` : `${majorVersion}`;
     return {
       available: true,
+      mode: 'native',
       binaryPath: cand,
       majorVersion,
       fullVersion: ver,
@@ -355,8 +391,25 @@ function detectPythonBinary(
     };
   }
 
+  if (!overrides?.disableFallback && isSandboxPackageAvailable('pyodide')) {
+    return {
+      available: true,
+      mode: 'sandbox',
+      binaryPath: null,
+      majorVersion: 3,
+      fullVersion: 'Pyodide WASM',
+      shortVersion: '3',
+      standardFlag: null,
+      standardLabel: 'Python 3',
+      compilerLabel: 'Python 3 (WASM Sandbox)',
+      uiLabel: 'Python 3 (WASM Sandbox)',
+      unavailableReason: null,
+    };
+  }
+
   return {
     available: false,
+    mode: 'unavailable',
     binaryPath: null,
     majorVersion: null,
     fullVersion: null,
@@ -490,6 +543,7 @@ function getCompilerUnavailableReason(language: ProgrammingLanguage): string | n
   const toolchains = getDetectedToolchains();
   if (language === 'c') {
     const tc = toolchains.c;
+    if (tc.mode === 'sandbox' && tc.available) return null;
     if (!tc.available || !tc.binaryPath || !isExecutableAbsoluteFile(tc.binaryPath)) {
       return (
         tc.unavailableReason ||
@@ -500,6 +554,7 @@ function getCompilerUnavailableReason(language: ProgrammingLanguage): string | n
   }
   if (language === 'cpp') {
     const tc = toolchains.cpp;
+    if (tc.mode === 'sandbox' && tc.available) return null;
     if (!tc.available || !tc.binaryPath || !isExecutableAbsoluteFile(tc.binaryPath)) {
       return (
         tc.unavailableReason ||
@@ -510,6 +565,7 @@ function getCompilerUnavailableReason(language: ProgrammingLanguage): string | n
   }
   if (language === 'python') {
     const tc = toolchains.python;
+    if (tc.mode === 'sandbox' && tc.available) return null;
     if (!tc.available || !tc.binaryPath || !isExecutableAbsoluteFile(tc.binaryPath)) {
       return (
         tc.unavailableReason ||
@@ -519,6 +575,109 @@ function getCompilerUnavailableReason(language: ProgrammingLanguage): string | n
     return null;
   }
   return null;
+}
+
+function isSandboxFallbackActive(language: ProgrammingLanguage): boolean {
+  const toolchains = getDetectedToolchains();
+  if (language === 'c') return toolchains.c.mode === 'sandbox' && toolchains.c.available;
+  if (language === 'cpp') return toolchains.cpp.mode === 'sandbox' && toolchains.cpp.available;
+  if (language === 'python') {
+    return toolchains.python.mode === 'sandbox' && toolchains.python.available;
+  }
+  return false;
+}
+
+function prepareSandboxSource(
+  code: string,
+  language: 'c' | 'cpp' | 'python'
+): string {
+  if (language === 'python') return code;
+  let normalized = normalizeCStyleMain(code);
+  // Strip legacy college Turbo C calls that have no effect in headless stdin/stdout exams
+  normalized = normalized
+    .replace(/^\s*#\s*include\s*[<"]\s*conio\.h\s*[>"]\s*$/gim, '')
+    .replace(/^\s*#\s*include\s*[<"]\s*iostream\.h\s*[>"]\s*$/gim, '#include <iostream>\nusing namespace std;')
+    .replace(/\bclrscr\s*\(\s*\)\s*;/g, '')
+    .replace(/\bgetch\s*\(\s*\)\s*;/g, '');
+  return normalized;
+}
+
+interface SandboxWorkerRunItem {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  outputExceeded: boolean;
+  elapsedMs: number;
+  compileError?: string | null;
+}
+
+async function runSandboxFallbackBatch(
+  code: string,
+  language: 'c' | 'cpp' | 'python',
+  inputs: string[],
+  tmpDir: string
+): Promise<{ compileError: string | null; runs: SandboxWorkerRunItem[] }> {
+  const ext = language === 'python' ? 'py' : language === 'cpp' ? 'cpp' : 'c';
+  const srcPath = path.join(tmpDir, `main.${ext}`);
+  fs.writeFileSync(srcPath, prepareSandboxSource(code, language), 'utf8');
+
+  const batchTimeoutMs =
+    language === 'python'
+      ? Math.min(25000, 10000 + inputs.length * 1500)
+      : Math.min(15000, 3500 + inputs.length * 1500);
+
+  const workerRes = await runProcessIsolated(
+    process.execPath,
+    [SANDBOX_WORKER_PATH, '--batch', language, srcPath],
+    {
+      cwd: tmpDir,
+      stdin: JSON.stringify(inputs),
+      timeoutMs: batchTimeoutMs,
+    }
+  );
+
+  if (workerRes.timedOut) {
+    return {
+      compileError: null,
+      runs: inputs.map(() => ({
+        stdout: '',
+        stderr: 'Time Limit Exceeded (2.0s) — Check for infinite loops or missing input.',
+        exitCode: 1,
+        timedOut: true,
+        outputExceeded: false,
+        elapsedMs: RUN_TIMEOUT_MS,
+      })),
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(workerRes.stdout || '{}');
+    if (parsed && Array.isArray(parsed.runs)) {
+      return {
+        compileError: parsed.compileError ? String(parsed.compileError) : null,
+        runs: parsed.runs.map((r: any) => ({
+          stdout: String(r?.stdout ?? ''),
+          stderr: String(r?.stderr ?? ''),
+          exitCode: typeof r?.exitCode === 'number' ? r.exitCode : 0,
+          timedOut: Boolean(r?.timedOut),
+          outputExceeded: Boolean(r?.outputExceeded),
+          elapsedMs: Number(r?.elapsedMs || 0),
+          compileError: r?.compileError ? String(r.compileError) : null,
+        })),
+      };
+    }
+  } catch {
+    // Fall through to stderr reporting
+  }
+
+  const errMsg =
+    sanitizeCompilerOutput(workerRes.stderr || workerRes.stdout, tmpDir) ||
+    'Sandbox runtime encountered an unexpected error.';
+  return {
+    compileError: errMsg,
+    runs: [],
+  };
 }
 
 function getCompilerLabel(language: ProgrammingLanguage): string {
@@ -1517,6 +1676,53 @@ export async function runCodeWithCustomInput(
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ef-run-'));
   try {
+    if (
+      (language === 'c' || language === 'cpp' || language === 'python') &&
+      isSandboxFallbackActive(language)
+    ) {
+      const stdinStr = normalizeStdinForExecution(customInput);
+      const batch = await runSandboxFallbackBatch(code, language, [stdinStr], tmpDir);
+      if (batch.compileError) {
+        const cleanErr = sanitizeCompilerOutput(batch.compileError, tmpDir);
+        return {
+          ok: true,
+          compiled: false,
+          compilerLabel,
+          stdout: '',
+          stderr: cleanErr,
+          exitCode: 1,
+          timedOut: false,
+          executionTimeMs: 0,
+          compilationError: cleanErr,
+        };
+      }
+      const runRes = batch.runs[0] || {
+        stdout: '',
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        outputExceeded: false,
+        elapsedMs: 0,
+      };
+      const cleanStdout = sanitizeCompilerOutput(runRes.stdout, tmpDir);
+      let cleanStderr = sanitizeCompilerOutput(runRes.stderr, tmpDir);
+      if (runRes.timedOut) {
+        cleanStderr = 'Time Limit Exceeded (2.0s) — Check for infinite loops or missing input.';
+      } else if (runRes.outputExceeded) {
+        cleanStderr = 'Output Limit Exceeded (64 KB) — Program printed too much output.';
+      }
+      return {
+        ok: true,
+        compiled: true,
+        compilerLabel,
+        stdout: cleanStdout,
+        stderr: cleanStderr,
+        exitCode: runRes.exitCode,
+        timedOut: runRes.timedOut,
+        executionTimeMs: runRes.elapsedMs,
+      };
+    }
+
     const prepared = await prepareExecutable(code, language, tmpDir);
     if (prepared.compileError) {
       return {
@@ -1698,6 +1904,153 @@ export async function runCodeAgainstTestCases(
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ef-run-'));
   try {
+    if (
+      (language === 'c' || language === 'cpp' || language === 'python') &&
+      isSandboxFallbackActive(language)
+    ) {
+      const inputs =
+        safeCases.length === 0
+          ? ['']
+          : safeCases.map((tc) => normalizeStdinForExecution(tc.input));
+      const batch = await runSandboxFallbackBatch(code, language, inputs, tmpDir);
+      if (batch.compileError) {
+        const cleanCompileErr = sanitizeCompilerOutput(batch.compileError, tmpDir);
+        return {
+          ok: true,
+          compiled: false,
+          compilerLabel,
+          results: safeCases.map((tc) =>
+            formatResult({
+              testCaseId: tc.id,
+              input: tc.input,
+              expectedOutput: tc.expectedOutput,
+              actualOutput: 'Compilation Error',
+              passed: false,
+              isHidden: Boolean(tc.isHidden),
+              executionTimeMs: 0,
+            })
+          ),
+          awardedMarks: 0,
+          maxMarks,
+          passedCount: 0,
+          totalCount: safeCases.length,
+          compilationError: cleanCompileErr,
+        };
+      }
+
+      if (safeCases.length === 0) {
+        const runRes = batch.runs[0] || {
+          stdout: '',
+          stderr: '',
+          exitCode: 0,
+          timedOut: false,
+          outputExceeded: false,
+          elapsedMs: 0,
+        };
+        const cleanStdout = sanitizeCompilerOutput(runRes.stdout, tmpDir);
+        const cleanStderr = sanitizeCompilerOutput(runRes.stderr, tmpDir);
+        let runtimeErr: string | undefined;
+        if (runRes.timedOut) {
+          runtimeErr = 'Time Limit Exceeded (2.0s)';
+        } else if (runRes.outputExceeded) {
+          runtimeErr = 'Output Limit Exceeded (64 KB)';
+        } else if (runRes.exitCode !== 0) {
+          runtimeErr = cleanStderr || `Runtime Error (exit code ${runRes.exitCode})`;
+        }
+        return {
+          ok: true,
+          compiled: true,
+          compilerLabel,
+          results: [
+            {
+              testCaseId: 'tc-smoke-1',
+              input: '(none)',
+              expectedOutput: '(compiled & executed cleanly)',
+              actualOutput: runtimeErr
+                ? cleanStdout
+                  ? `${cleanStdout}\n[stderr]: ${runtimeErr}`
+                  : `Runtime Error: ${runtimeErr}`
+                : cleanStdout || '(program exited cleanly with no output)',
+              passed: !runtimeErr,
+              isHidden: false,
+              executionTimeMs: runRes.elapsedMs,
+            },
+          ],
+          awardedMarks: !runtimeErr ? maxMarks : 0,
+          maxMarks,
+          passedCount: !runtimeErr ? 1 : 0,
+          totalCount: 1,
+          compilationError: runtimeErr,
+        };
+      }
+
+      const results: TestCaseResult[] = [];
+      let firstRuntimeErr: string | undefined;
+      for (let i = 0; i < safeCases.length; i++) {
+        const tc = safeCases[i];
+        const runRes = batch.runs[i] || {
+          stdout: '',
+          stderr: 'Execution did not produce a result.',
+          exitCode: 1,
+          timedOut: false,
+          outputExceeded: false,
+          elapsedMs: 0,
+        };
+        const cleanStdout = sanitizeCompilerOutput(runRes.stdout, tmpDir);
+        const cleanStderr = sanitizeCompilerOutput(runRes.stderr, tmpDir);
+
+        let actualDisplay = cleanStdout;
+        let runtimeErr: string | undefined;
+        if (runRes.timedOut) {
+          runtimeErr = 'Time Limit Exceeded (2.0s)';
+          actualDisplay = runtimeErr;
+        } else if (runRes.outputExceeded) {
+          runtimeErr = 'Output Limit Exceeded (64 KB)';
+          actualDisplay = runtimeErr;
+        } else if (runRes.exitCode !== 0) {
+          runtimeErr = cleanStderr || `Runtime Error (exit code ${runRes.exitCode})`;
+          actualDisplay = cleanStdout
+            ? `${cleanStdout}\n[stderr]: ${runtimeErr}`
+            : `Runtime Error: ${runtimeErr}`;
+        }
+
+        if (runtimeErr && !firstRuntimeErr) {
+          firstRuntimeErr = runtimeErr;
+        }
+
+        const passed =
+          !runtimeErr && compareProgramOutputs(cleanStdout, tc.expectedOutput);
+        results.push(
+          formatResult({
+            testCaseId: tc.id,
+            input: tc.input,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: actualDisplay,
+            passed,
+            isHidden: Boolean(tc.isHidden),
+            executionTimeMs: runRes.elapsedMs,
+          })
+        );
+      }
+
+      const passedCount = results.filter((r) => r.passed).length;
+      const totalCount = results.length;
+      const awardedMarks =
+        totalCount > 0 ? Math.round((passedCount / totalCount) * maxMarks) : 0;
+
+      return {
+        ok: true,
+        compiled: true,
+        compilerLabel,
+        results,
+        awardedMarks,
+        maxMarks,
+        passedCount,
+        totalCount,
+        compilationError: firstRuntimeErr,
+      };
+    }
+
     const prepared = await prepareExecutable(code, language, tmpDir);
     if (prepared.compileError) {
       return {

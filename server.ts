@@ -2369,7 +2369,7 @@ async function startServer() {
 
   // Public Native Compiler Capabilities API (exposes live GCC/G++/Python/Node/SQL versions, no host paths)
   app.get('/api/compilers', (_req, res) => {
-    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.json({
       ok: true,
       compilers: getNativeCompilerCapabilities(),
