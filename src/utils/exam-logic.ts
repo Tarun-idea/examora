@@ -178,12 +178,30 @@ export function executeJavascriptCode(
       },
     };
 
-    // Check for obvious infinite loops or dangerous globals
-    if (/process\.|require\(|import\(|child_process|fs\./.test(code)) {
+    // Check for obvious dangerous globals or sandbox escape primitives
+    if (
+      /\b(?:window|document|globalThis|self|top|parent|fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB|cookie|location|navigator|Function|eval|constructor|__proto__|prototype|process|require|import|child_process|fs)\b/.test(
+        code
+      )
+    ) {
       return { output: '', error: 'Security restriction: System calls and file access are prohibited.' };
     }
 
-    const wrappedFn = new Function('console', 'input', `
+    const wrappedFn = new Function(
+      'console',
+      'input',
+      'window',
+      'document',
+      'globalThis',
+      'self',
+      'fetch',
+      'XMLHttpRequest',
+      'localStorage',
+      'sessionStorage',
+      'location',
+      'navigator',
+      'Function',
+      `
       "use strict";
       try {
         ${code}
@@ -191,7 +209,8 @@ export function executeJavascriptCode(
         return { __error: e.message };
       }
       return { __logs: null };
-    `);
+    `
+    );
 
     const result = wrappedFn(customConsole, input);
     if (result && result.__error) {

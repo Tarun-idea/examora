@@ -1,9 +1,6 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { examStore } from './services/examStore.ts';
-import {
-  DEFAULT_UI_THEME,
-  applyUiThemeToDocument,
-} from './utils/uiThemes.ts';
+import { useThemeMode } from './utils/uiThemes.ts';
 import { WelcomeLandingPage } from './components/welcome/WelcomeLandingPage.tsx';
 import { AuthPage } from './components/auth/AuthPage.tsx';
 
@@ -58,6 +55,11 @@ const ViolationMonitoring = lazy(() =>
     default: m.ViolationMonitoring,
   }))
 );
+const RetakeRequestsPage = lazy(() =>
+  import('./components/admin/RetakeRequestsPage.tsx').then((m) => ({
+    default: m.RetakeRequestsPage,
+  }))
+);
 const AdminSettingsPage = lazy(() =>
   import('./components/admin/AdminSettingsPage.tsx').then((m) => ({
     default: m.AdminSettingsPage,
@@ -104,17 +106,17 @@ class PageErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="max-w-xl mx-auto my-12 rounded-2xl bg-[#111827] border border-rose-500/35 p-8 text-center space-y-4">
-          <h2 className="text-lg font-bold text-white">
+        <div className="max-w-xl mx-auto my-12 rounded-2xl bg-white dark:bg-[#111827] border border-rose-200 dark:border-rose-500/35 p-8 text-center space-y-4 shadow-sm">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
             Something went wrong loading this view
           </h2>
-          <p className="text-xs text-slate-300 leading-relaxed">
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             {this.state.message}
           </p>
           <button
             type="button"
             onClick={() => this.setState({ hasError: false, message: '' })}
-            className="px-5 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer transition-colors"
+            className="px-5 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer transition-colors"
           >
             Retry View
           </button>
@@ -127,8 +129,8 @@ class PageErrorBoundary extends React.Component<
 
 const PageLoader: React.FC = () => (
   <div className="flex items-center justify-center min-h-[260px] w-full">
-    <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#111827] border border-slate-800 text-xs font-semibold text-slate-300">
-      <span className="w-4 h-4 rounded-full border-2 border-sky-400 border-t-transparent animate-spin" />
+    <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-white dark:bg-[#111827] border border-[#E4E1DA] dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 shadow-xs">
+      <span className="w-4 h-4 rounded-full border-2 border-violet-600 dark:border-purple-400 border-t-transparent animate-spin" />
       <span>Loading workspace...</span>
     </div>
   </div>
@@ -145,6 +147,7 @@ const VALID_WORKSPACE_TABS = new Set([
   'admin-leaderboard',
   'admin-certificates',
   'admin-violations',
+  'admin-retakes',
   'admin-settings',
   'student-dashboard',
   'student-exams',
@@ -228,12 +231,10 @@ export function App() {
     }
   }, [storeState.isAuthenticated, currentTab]);
 
-  // Permanently enforce the decided Amethyst Midnight Dark UI across all pages
-  const isDarkMode = true;
+  const { isDarkMode, toggleMode } = useThemeMode();
   const accentColor = storeState.settings.accentColor || 'blue';
 
   useEffect(() => {
-    applyUiThemeToDocument(DEFAULT_UI_THEME);
     document.documentElement.setAttribute('data-accent', accentColor);
   }, [accentColor]);
 
@@ -268,9 +269,9 @@ export function App() {
   if (!storeState.isAuthenticated) {
     if (isRestoringSession) {
       return (
-        <div className="min-h-screen bg-[#07081B] text-slate-100 flex items-center justify-center">
-          <div className="flex items-center gap-3 px-5 py-3 rounded-2xl bg-[#0E1132] border border-purple-500/30 text-xs font-bold text-slate-200">
-            <span className="w-4 h-4 rounded-full border-2 border-purple-400 border-t-transparent animate-spin" />
+        <div className="min-h-screen bg-[#FAF9F7] dark:bg-[#07081B] text-slate-900 dark:text-slate-100 flex items-center justify-center">
+          <div className="flex items-center gap-3 px-5 py-3 rounded-2xl bg-white dark:bg-[#0E1132] border border-[#E4E1DA] dark:border-purple-500/30 text-xs font-bold text-slate-800 dark:text-slate-200 shadow-sm">
+            <span className="w-4 h-4 rounded-full border-2 border-violet-600 dark:border-purple-400 border-t-transparent animate-spin" />
             <span>Restoring your ExamFlow session...</span>
           </div>
         </div>
@@ -301,7 +302,7 @@ export function App() {
             setCurrentTab(role === 'admin' ? 'admin-dashboard' : 'student-dashboard');
           }}
           isDarkMode={isDarkMode}
-          onToggleDarkMode={() => examStore.toggleThemeMode()}
+          onToggleDarkMode={toggleMode}
         />
       </PageErrorBoundary>
     );
@@ -406,6 +407,8 @@ export function App() {
 
               {currentTab === 'admin-violations' && <ViolationMonitoring />}
 
+              {currentTab === 'admin-retakes' && <RetakeRequestsPage />}
+
               {currentTab === 'admin-settings' && <AdminSettingsPage />}
             </>
           ) : viewingResultAttemptId ? (
@@ -428,7 +431,14 @@ export function App() {
                 ) {
                   return;
                 }
-                examStore.startOrResumeAttempt(examId, currentUser.id, false);
+                const startedAttempt = examStore.startOrResumeAttempt(
+                  examId,
+                  currentUser.id,
+                  false
+                );
+                if (!startedAttempt) {
+                  return;
+                }
                 setActiveExamSessionId(examId);
               }}
               onViewResults={(attemptId) => setViewingResultAttemptId(attemptId)}

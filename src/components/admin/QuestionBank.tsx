@@ -890,8 +890,8 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
                     onClick={() => handleLanguageChange(lang.id)}
                     className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
                       normalizeToNativeLanguage(progLang) === lang.id
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        ? 'bg-[#7C3AED] text-white border-[#7C3AED]'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
                     {lang.shortLabel}
@@ -976,12 +976,12 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
                       });
                     }
                   }}
-                  className="w-full p-4 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs focus:outline-none leading-relaxed overflow-x-auto"
+                  className="code-editor-input w-full p-4 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs focus:outline-none leading-relaxed overflow-x-auto"
                 />
               </div>
 
               {(builderTestResults !== null || builderCompilationError) && (
-                <div className="p-3.5 rounded-xl bg-slate-900 text-white space-y-2.5">
+                <div className="code-editor-dark p-3.5 rounded-xl bg-[#070E22] border border-slate-800 text-white space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
                     <span className="text-sky-300">
                       Builder Sandbox Verification Results
@@ -1309,7 +1309,7 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
                   )}
 
                   {q.starterCode && (
-                    <div className="p-3 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-[11px]">
+                    <div className="code-editor-dark p-3 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-[11px]">
                       <div className="text-slate-400 mb-1">
                         // Student Starter Code Template (
                         {(q.programmingLanguage || 'c').toUpperCase()})

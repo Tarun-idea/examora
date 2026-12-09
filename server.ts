@@ -5,12 +5,12 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import {
   ServerAdminAuthService,
   hashStudentPassword,
+  hashStudentPasswordAsync,
   isHashedStudentPassword,
-  verifyStudentPassword,
+  verifyStudentPasswordAsync,
   sanitizeText,
   sanitizeSafeUrl,
   SlidingWindowRateLimiter,
@@ -80,13 +80,43 @@ function writeFileAtomic(filePath: string, content: string | Buffer) {
   }
 }
 
+async function writeFileAtomicAsync(
+  filePath: string,
+  content: string | Buffer,
+  isStillCurrent?: () => boolean
+) {
+  ensureDataDir();
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${crypto
+    .randomBytes(4)
+    .toString('hex')}.tmp`;
+  try {
+    await fs.promises.writeFile(tmpPath, content);
+    if (isStillCurrent && !isStillCurrent()) {
+      await fs.promises.unlink(tmpPath).catch(() => {});
+      return false;
+    }
+    await fs.promises.rename(tmpPath, filePath);
+    return true;
+  } catch {
+    try {
+      await fs.promises.unlink(tmpPath);
+    } catch {
+      // ignore temp cleanup errors
+    }
+    if (isStillCurrent && !isStillCurrent()) {
+      return false;
+    }
+    await fs.promises.writeFile(filePath, content);
+    return true;
+  }
+}
+
 const IMAGE_MIME_TO_EXT: Record<string, string> = {
   png: 'png',
   jpeg: 'jpg',
   jpg: 'jpg',
   webp: 'webp',
   gif: 'gif',
-  'svg+xml': 'svg',
 };
 
 const ASSET_EXT_TO_MIME: Record<string, string> = {
@@ -110,11 +140,14 @@ function externalizeInlineImageDataUrl(rawUrl?: string): {
     return { url: rawUrl || '', migrated: false };
   }
   const trimmed = rawUrl.trim();
+  if (/^data:image\/svg\+xml/i.test(trimmed)) {
+    return { url: '/assets/panimalar-crest.png', migrated: true };
+  }
   if (!trimmed.startsWith('data:image/') || trimmed.length <= 2048) {
     return { url: trimmed, migrated: false };
   }
   const match = trimmed.match(
-    /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i
   );
   if (!match) {
     return { url: trimmed, migrated: false };
@@ -496,10 +529,21 @@ function hasMeaningfulState(st?: Record<string, any>): boolean {
   );
 }
 
-function saveServerState(payload: SharedSyncPayload, _mirrorToFirestore = false) {
-  payload.state = sanitizeServerStateCollections(payload.state);
+const DEFERRED_DISK_FLUSH_MS = 1000;
+let diskFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let diskFlushInFlight: Promise<void> | null = null;
+let diskFlushPending = false;
+let diskWriteGeneration = 0;
+
+function flushServerStateToDiskSync() {
+  if (diskFlushTimer) {
+    clearTimeout(diskFlushTimer);
+    diskFlushTimer = null;
+  }
+  diskFlushPending = false;
+  diskWriteGeneration += 1;
+  const payload = memoryStore;
   const nextStateJson = JSON.stringify(payload.state);
-  memoryStore = payload;
   if (nextStateJson !== lastPersistedStateJson || !fs.existsSync(STATE_FILE)) {
     try {
       writeFileAtomic(STATE_FILE, JSON.stringify(payload, null, 2));
@@ -508,6 +552,69 @@ function saveServerState(payload: SharedSyncPayload, _mirrorToFirestore = false)
       // ignore write errors if ephemeral filesystem
     }
   }
+}
+
+async function runCoalescedDiskFlushAsync(): Promise<void> {
+  if (diskFlushInFlight) {
+    diskFlushPending = true;
+    return;
+  }
+  diskFlushInFlight = (async () => {
+    try {
+      while (diskFlushPending) {
+        diskFlushPending = false;
+        const snapshot = memoryStore;
+        const nextStateJson = JSON.stringify(snapshot.state);
+        const startGen = diskWriteGeneration;
+        if (nextStateJson !== lastPersistedStateJson || !fs.existsSync(STATE_FILE)) {
+          try {
+            const wrote = await writeFileAtomicAsync(
+              STATE_FILE,
+              JSON.stringify(snapshot, null, 2),
+              () => diskWriteGeneration === startGen
+            );
+            if (wrote && diskWriteGeneration === startGen) {
+              lastPersistedStateJson = nextStateJson;
+            }
+          } catch {
+            // ignore write errors if ephemeral filesystem
+          }
+        }
+      }
+    } finally {
+      diskFlushInFlight = null;
+      if (diskFlushPending) {
+        scheduleDeferredDiskFlush();
+      }
+    }
+  })();
+  await diskFlushInFlight;
+}
+
+function scheduleDeferredDiskFlush() {
+  diskFlushPending = true;
+  if (diskFlushTimer || diskFlushInFlight) return;
+  diskFlushTimer = setTimeout(() => {
+    diskFlushTimer = null;
+    void runCoalescedDiskFlushAsync();
+  }, DEFERRED_DISK_FLUSH_MS);
+  if (typeof diskFlushTimer.unref === 'function') {
+    diskFlushTimer.unref();
+  }
+}
+
+function saveServerState(
+  payload: SharedSyncPayload,
+  _mirrorToFirestore = false,
+  options?: { deferDiskFlush?: boolean }
+) {
+  payload.state = sanitizeServerStateCollections(payload.state);
+  memoryStore = payload;
+  if (options?.deferDiskFlush) {
+    scheduleDeferredDiskFlush();
+    return;
+  }
+  flushServerStateToDiskSync();
 }
 
 function hydrateServerStateFromFirestore(): Promise<void> {
@@ -783,6 +890,16 @@ function mergeServerStates(
     incoming.activities,
     deletedSet
   ).slice(0, 25);
+  const retakeRequests = canMutateAdminData
+    ? mergeArrayById(
+        current.retakeRequests,
+        incoming.retakeRequests,
+        deletedSet,
+        false,
+        false,
+        true
+      )
+    : mergeArrayById(current.retakeRequests, [], deletedSet);
 
   const currentSettingsTime = Number(current.settingsUpdatedAt || 0);
   const incomingSettingsTime = canMutateAdminData
@@ -816,6 +933,7 @@ function mergeServerStates(
     certificates,
     certificateTemplate,
     activities,
+    retakeRequests,
     settings,
     deletedIds: Array.from(deletedSet),
     deletedTimestamps: mergedDeletedTimestamps,
@@ -890,11 +1008,16 @@ async function startServer() {
     '/server.js',
     '/serverauth.ts',
     '/servercoderunner.ts',
+    '/servercoderunner.test.ts',
+    '/serversandboxworker.mjs',
     '/package.json',
     '/package-lock.json',
+    '/bun.lock',
+    '/bun.lockb',
     '/tsconfig.json',
     '/vite.config.ts',
     '/metadata.json',
+    '/readme.md',
     '/.env',
     '/.env.local',
     '/.env.example',
@@ -920,6 +1043,8 @@ async function startServer() {
       lowerPath.includes('..') ||
       lowerPath.includes('\0') ||
       BLOCKED_EXACT_PATHS.has(lowerPath) ||
+      /^\/server[^/]*\.(ts|js|mjs|cjs)$/.test(lowerPath) ||
+      /\.test\.(ts|tsx|js|mjs)$/.test(lowerPath) ||
       BLOCKED_PREFIXES.some(
         (prefix) => lowerPath === prefix || lowerPath.startsWith(`${prefix}/`) || lowerPath.startsWith(prefix)
       ) ||
@@ -971,13 +1096,17 @@ async function startServer() {
     next();
   });
 
-  // Per-IP Sliding-Window Rate Limiters (tuned for shared college Wi-Fi NAT networks)
+  // Sliding-Window Rate Limiters (campus NAT-friendly: 300+ students/15m on 1 IP, per-Student-ID enforcement)
   const adminLoginLimiter = new SlidingWindowRateLimiter(15, 15 * 60 * 1000);
-  const studentLoginLimiter = new SlidingWindowRateLimiter(40, 15 * 60 * 1000);
+  const studentLoginIpLimiter = new SlidingWindowRateLimiter(600, 15 * 60 * 1000);
+  const studentLoginFailLimiter = new SlidingWindowRateLimiter(10, 15 * 60 * 1000);
   const otpLimiter = new SlidingWindowRateLimiter(10, 15 * 60 * 1000);
   const pdfParseLimiter = new SlidingWindowRateLimiter(20, 10 * 60 * 1000);
-  const syncLimiter = new SlidingWindowRateLimiter(300, 5 * 60 * 1000);
-  const codeRunLimiter = new SlidingWindowRateLimiter(80, 5 * 60 * 1000);
+  const studentSyncLimiter = new SlidingWindowRateLimiter(40, 5 * 60 * 1000);
+  const adminSyncLimiter = new SlidingWindowRateLimiter(200, 5 * 60 * 1000);
+  const unauthSyncLimiter = new SlidingWindowRateLimiter(60, 5 * 60 * 1000);
+  const studentCodeRunLimiter = new SlidingWindowRateLimiter(30, 5 * 60 * 1000);
+  const adminCodeRunLimiter = new SlidingWindowRateLimiter(120, 5 * 60 * 1000);
 
   // =========================================================
   // SECURE SERVER-SIDE AUTH, SESSION COOKIES & ROLE SCOPING
@@ -999,13 +1128,7 @@ async function startServer() {
   };
 
   const getClientIpKey = (req: express.Request): string =>
-    String(
-      req.headers['x-forwarded-for'] ||
-        req.socket?.remoteAddress ||
-        'unknown-client'
-    )
-      .split(',')[0]
-      .trim();
+    String(req.ip || req.socket?.remoteAddress || 'unknown-client').trim();
 
   const ADMIN_SESSION_COOKIE = 'examflow_admin_session';
   const STUDENT_SESSION_COOKIE = 'examflow_student_session';
@@ -1242,6 +1365,7 @@ async function startServer() {
         violations: [],
         certificates: [],
         activities: [],
+        retakeRequests: [],
         publicSummary: getPublicSummary(payload.state),
         settings: {
           institutionName: s.institutionName || 'Panimalar Engineering College',
@@ -1274,11 +1398,15 @@ async function startServer() {
     const students = Array.isArray(payload.state?.students)
       ? payload.state.students.map(stripStudentSecrets)
       : [];
+    const retakeRequests = Array.isArray(payload.state?.retakeRequests)
+      ? payload.state.retakeRequests
+      : [];
     return {
       updatedAt: payload.updatedAt,
       state: {
         ...payload.state,
         students,
+        retakeRequests,
         publicSummary: getPublicSummary(payload.state),
       },
     };
@@ -1368,6 +1496,9 @@ async function startServer() {
             c?.publishedToStudent !== false
         )
       : [];
+    const ownRetakeRequests = Array.isArray(st.retakeRequests)
+      ? st.retakeRequests.filter((r: any) => String(r?.studentId || '') === studentId)
+      : [];
 
     const rawSettings = st.settings || {};
     const safeSettings = {
@@ -1389,6 +1520,7 @@ async function startServer() {
         certificates: ownCertificates,
         certificateTemplate: st.certificateTemplate,
         activities: [],
+        retakeRequests: ownRetakeRequests,
         settings: safeSettings,
         publicSummary: getPublicSummary(st),
         deletedIds: Array.isArray(st.deletedIds) ? st.deletedIds : [],
@@ -1541,9 +1673,33 @@ async function startServer() {
         ? 'published'
         : 'submitted';
 
+    const maxViolations = Number(canonicalState?.settings?.maxViolationsAllowed) || 3;
+    const violationCount = Number(incomingAttempt.violationCount || 0);
+    const terminatedByProctoring = Boolean(
+      incomingAttempt.terminatedByProctoring ||
+        existingAttempt?.terminatedByProctoring ||
+        violationCount >= maxViolations
+    );
+    const terminationReason = terminatedByProctoring
+      ? sanitizeText(
+          String(
+            incomingAttempt.terminationReason ||
+              existingAttempt?.terminationReason ||
+              `Automatically terminated after reaching ${violationCount}/${maxViolations} proctoring violations.`
+          ),
+          300
+        )
+      : undefined;
+
     return {
       ...incomingAttempt,
       status: nextStatus,
+      attemptNumber:
+        existingAttempt?.attemptNumber ?? incomingAttempt.attemptNumber,
+      retakeRequestId:
+        existingAttempt?.retakeRequestId ?? incomingAttempt.retakeRequestId,
+      terminatedByProctoring,
+      terminationReason,
       submittedAt: incomingAttempt.submittedAt || new Date().toISOString(),
       publishedAt:
         nextStatus === 'published'
@@ -1575,12 +1731,14 @@ async function startServer() {
         return;
       }
 
-      const limit = codeRunLimiter.check(`code:${getClientIpKey(req)}`);
+      const limit = adminSession
+        ? adminCodeRunLimiter.check(`code:admin:${adminSession.email}`)
+        : studentCodeRunLimiter.check(`code:student:${studentSession!.id}`);
       if (!limit.allowed) {
         res.setHeader('Retry-After', String(limit.retryAfterSec));
         res.status(429).json({
           ok: false,
-          error: 'Too many code execution requests. Please wait a few seconds and try again.',
+          error: 'Too many code execution requests for your account. Please wait a few seconds and try again.',
         });
         return;
       }
@@ -1595,19 +1753,17 @@ async function startServer() {
         'typescript',
         'sql',
       ]);
-      const rawLang = String(req.body?.language || 'c').trim().toLowerCase();
-      const normalizedLang =
-        rawLang === 'c++' || rawLang === 'cxx'
-          ? 'cpp'
-          : rawLang === 'py' || rawLang === 'python3'
-            ? 'python'
-            : rawLang === 'js' || rawLang === 'node' || rawLang === 'nodejs'
-              ? 'javascript'
-              : rawLang === 'ts'
-                ? 'typescript'
-                : rawLang === 'sqlite' || rawLang === 'sqlite3' || rawLang === 'mysql'
-                  ? 'sql'
-                  : rawLang;
+      const normalizeApiLanguage = (inputLang: unknown): string => {
+        const raw = String(inputLang || 'c').trim().toLowerCase();
+        if (raw === 'c++' || raw === 'cxx' || raw === 'g++') return 'cpp';
+        if (raw === 'gcc') return 'c';
+        if (raw === 'py' || raw === 'python3') return 'python';
+        if (raw === 'js' || raw === 'node' || raw === 'nodejs') return 'javascript';
+        if (raw === 'ts') return 'typescript';
+        if (raw === 'sqlite' || raw === 'sqlite3' || raw === 'mysql' || raw === 'postgres' || raw === 'postgresql') return 'sql';
+        return raw;
+      };
+      const normalizedLang = normalizeApiLanguage(req.body?.language);
       if (!allowedLangs.has(normalizedLang)) {
         res.status(400).json({
           ok: false,
@@ -1631,39 +1787,43 @@ async function startServer() {
           (q: any) => String(q?.id || '') === questionId
         );
         if (!matchedQuestion || matchedQuestion.type !== 'programming') {
-          res.status(404).json({ ok: false, error: 'Programming question not found.' });
-          return;
-        }
-
-        // Verify Student is permitted to access this exam's question
-        if (!adminSession && studentSession) {
-          const canonicalStudent = findCanonicalStudent(
-            memoryStore.state?.students,
-            studentSession.id,
-            studentSession.studentId
-          );
-          if (!canonicalStudent || canonicalStudent.status === 'Inactive') {
-            res.status(401).json({ ok: false, error: 'Student session is no longer active.' });
-            return;
-          }
-          const studentView = buildStudentStateView(memoryStore, canonicalStudent);
-          const allowedExamIds = new Set(
-            (studentView.state.exams || []).map((e: any) => String(e?.id || ''))
-          );
-          if (!allowedExamIds.has(String(matchedQuestion.examId || ''))) {
-            res.status(403).json({
-              ok: false,
-              error: 'You are not assigned to this examination.',
-            });
+          if (adminSession && (mode === 'custom' || Array.isArray(req.body?.testCases))) {
+            matchedQuestion = null;
+          } else {
+            res.status(404).json({ ok: false, error: 'Programming question not found.' });
             return;
           }
         }
 
-        // Enforce the question's fixed programming language configured by the instructor
-        const fixedLang = String(matchedQuestion.programmingLanguage || 'c')
-          .trim()
-          .toLowerCase();
-        language = (allowedLangs.has(fixedLang) ? fixedLang : 'c') as ProgrammingLanguage;
+        if (matchedQuestion) {
+          // Verify Student is permitted to access this exam's question
+          if (!adminSession && studentSession) {
+            const canonicalStudent = findCanonicalStudent(
+              memoryStore.state?.students,
+              studentSession.id,
+              studentSession.studentId
+            );
+            if (!canonicalStudent || canonicalStudent.status === 'Inactive') {
+              res.status(401).json({ ok: false, error: 'Student session is no longer active.' });
+              return;
+            }
+            const studentView = buildStudentStateView(memoryStore, canonicalStudent);
+            const allowedExamIds = new Set(
+              (studentView.state.exams || []).map((e: any) => String(e?.id || ''))
+            );
+            if (!allowedExamIds.has(String(matchedQuestion.examId || ''))) {
+              res.status(403).json({
+                ok: false,
+                error: 'You are not assigned to this examination.',
+              });
+              return;
+            }
+          }
+
+          // Enforce the question's fixed programming language configured by the instructor
+          const fixedLang = normalizeApiLanguage(matchedQuestion.programmingLanguage);
+          language = (allowedLangs.has(fixedLang) ? fixedLang : 'c') as ProgrammingLanguage;
+        }
       }
 
       if (mode === 'custom') {
@@ -2150,12 +2310,13 @@ async function startServer() {
   app.post('/api/auth/student/login', async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const limit = studentLoginLimiter.check(`student:${getClientIpKey(req)}`);
-      if (!limit.allowed) {
-        res.setHeader('Retry-After', String(limit.retryAfterSec));
+      // 1. Broad shared-IP safety ceiling (600 requests / 15 min supports 300+ students on one college Wi-Fi IP)
+      const ipLimit = studentLoginIpLimiter.check(`student-ip:${getClientIpKey(req)}`);
+      if (!ipLimit.allowed) {
+        res.setHeader('Retry-After', String(ipLimit.retryAfterSec));
         res.status(429).json({
           ok: false,
-          error: 'Too many student sign-in attempts. Please wait a few minutes and try again.',
+          error: 'Too many sign-in requests from this network right now. Please wait a moment and try again.',
         });
         return;
       }
@@ -2165,17 +2326,32 @@ async function startServer() {
       const compactId = cleanId.replace(/\s+/g, '');
       const rawPass = String(req.body?.password || '').trim();
 
-      if (!cleanId) {
+      if (!cleanId || cleanId.length > 200) {
         res.status(400).json({
           ok: false,
           error: 'Please enter your registered Student ID or Email.',
         });
         return;
       }
-      if (!rawPass) {
+      if (!rawPass || rawPass.length > 512) {
         res.status(400).json({
           ok: false,
           error: 'Please enter your Student password.',
+        });
+        return;
+      }
+
+      // 2. Per-Student-ID failed-attempt lockout (max 10 failed tries / 15 min per account)
+      const inputFailKey = `student-fail:input:${compactId || cleanId}`;
+      const inputFailCheck = studentLoginFailLimiter.isBlocked(inputFailKey);
+      if (!inputFailCheck.allowed) {
+        res.setHeader('Retry-After', String(inputFailCheck.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          error: `Too many failed password attempts for this Student ID. Please wait ${Math.max(
+            1,
+            Math.ceil(inputFailCheck.retryAfterSec / 60)
+          )} minute(s) or contact your Administrator.`,
         });
         return;
       }
@@ -2194,10 +2370,25 @@ async function startServer() {
       });
 
       if (!student) {
+        studentLoginFailLimiter.record(inputFailKey);
         res.status(401).json({
           ok: false,
           error:
             'Student account not found. Please check your Student ID or Email, or contact the Administrator.',
+        });
+        return;
+      }
+
+      const canonicalFailKey = `student-fail:id:${String(student.id)}`;
+      const canonicalFailCheck = studentLoginFailLimiter.isBlocked(canonicalFailKey);
+      if (!canonicalFailCheck.allowed) {
+        res.setHeader('Retry-After', String(canonicalFailCheck.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          error: `Too many failed password attempts for ${student.studentId}. Please wait ${Math.max(
+            1,
+            Math.ceil(canonicalFailCheck.retryAfterSec / 60)
+          )} minute(s) or contact your Administrator.`,
         });
         return;
       }
@@ -2211,12 +2402,15 @@ async function startServer() {
       }
 
       const storedSecret = student.passwordHash || student.password;
-      const valid = verifyStudentPassword(
+      // 3. Non-blocking async scrypt verification across Node worker threads
+      const valid = await verifyStudentPasswordAsync(
         rawPass,
         storedSecret,
         String(student.studentId || '')
       );
       if (!valid) {
+        studentLoginFailLimiter.record(inputFailKey);
+        studentLoginFailLimiter.record(canonicalFailKey);
         res.status(401).json({
           ok: false,
           error:
@@ -2225,13 +2419,32 @@ async function startServer() {
         return;
       }
 
-      // Auto-upgrade any legacy plaintext password to salted scrypt on successful login
+      // Clear per-account failure counters across Student ID and Email aliases on valid login
+      studentLoginFailLimiter.reset(inputFailKey);
+      studentLoginFailLimiter.reset(canonicalFailKey);
+      const canonicalCompactSid = String(student.studentId || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '');
+      const canonicalCompactEmail = String(student.email || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '');
+      if (canonicalCompactSid) {
+        studentLoginFailLimiter.reset(`student-fail:input:${canonicalCompactSid}`);
+      }
+      if (canonicalCompactEmail) {
+        studentLoginFailLimiter.reset(`student-fail:input:${canonicalCompactEmail}`);
+      }
+
+      // Auto-upgrade any legacy plaintext password to salted scrypt asynchronously on successful login
       if (!isHashedStudentPassword(student.passwordHash)) {
-        student.passwordHash = hashStudentPassword(rawPass);
+        student.passwordHash = await hashStudentPasswordAsync(rawPass);
         delete student.password;
         saveServerState(
           { updatedAt: Date.now(), state: memoryStore.state },
-          true
+          true,
+          { deferDiskFlush: true }
         );
       }
 
@@ -2311,7 +2524,7 @@ async function startServer() {
     }
   });
 
-  // Serve extracted institution logo/asset images safely with strict filename allowlist
+  // Serve extracted institution logo/asset images safely with strict filename allowlist & directory confinement
   app.get('/api/assets/:filename', (req, res) => {
     const filename = String(req.params.filename || '').trim();
     const match = filename.match(/^[a-zA-Z0-9_-]+\.(png|jpe?g|webp|gif|svg)$/i);
@@ -2321,16 +2534,16 @@ async function startServer() {
     }
     const ext = match[1].toLowerCase();
     const mimeType = ASSET_EXT_TO_MIME[ext] || 'application/octet-stream';
-    const dataCandidate = path.join(DATA_ASSETS_DIR, filename);
-    const publicCandidate = path.join(PUBLIC_ASSETS_DIR, filename);
-    const distCandidate = path.join(__dirname, 'dist', 'assets', filename);
-    const targetPath = fs.existsSync(dataCandidate)
-      ? dataCandidate
-      : fs.existsSync(publicCandidate)
-      ? publicCandidate
-      : fs.existsSync(distCandidate)
-      ? distCandidate
-      : null;
+    const resolveConfined = (baseDir: string): string | null => {
+      const resolvedBase = path.resolve(baseDir);
+      const resolvedTarget = path.resolve(resolvedBase, filename);
+      if (!resolvedTarget.startsWith(resolvedBase + path.sep)) return null;
+      return fs.existsSync(resolvedTarget) ? resolvedTarget : null;
+    };
+    const targetPath =
+      resolveConfined(DATA_ASSETS_DIR) ||
+      resolveConfined(PUBLIC_ASSETS_DIR) ||
+      resolveConfined(path.join(__dirname, 'dist', 'assets'));
 
     if (!targetPath) {
       res.status(404).json({ error: 'Asset not found' });
@@ -2340,6 +2553,10 @@ async function startServer() {
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    if (ext === 'svg') {
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    }
     res.sendFile(targetPath);
   });
 
@@ -2451,15 +2668,6 @@ async function startServer() {
   app.post('/api/state/sync', async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const limit = syncLimiter.check(`sync:${getClientIpKey(req)}`);
-      if (!limit.allowed) {
-        res.setHeader('Retry-After', String(limit.retryAfterSec));
-        res.status(429).json({
-          ok: false,
-          error: 'Too many sync requests. Please pause briefly and try again.',
-        });
-        return;
-      }
 
       await ensureHydratedIfEmpty();
       const incomingState = req.body?.state;
@@ -2474,10 +2682,29 @@ async function startServer() {
       if (requestedRole === 'admin' || replaceAll) {
         const verifiedAdmin = resolveAdminSession(req, true);
         if (!verifiedAdmin) {
+          const anonLimit = unauthSyncLimiter.check(`sync:anon:${getClientIpKey(req)}`);
+          if (!anonLimit.allowed) {
+            res.setHeader('Retry-After', String(anonLimit.retryAfterSec));
+            res.status(429).json({
+              ok: false,
+              error: 'Too many sync requests. Please pause briefly and try again.',
+            });
+            return;
+          }
           res.status(401).json({
             ok: false,
             error:
               'Unauthorized Administrator mutation. Please sign in with valid Admin credentials.',
+          });
+          return;
+        }
+
+        const adminLimit = adminSyncLimiter.check(`sync:admin:${verifiedAdmin.email}`);
+        if (!adminLimit.allowed) {
+          res.setHeader('Retry-After', String(adminLimit.retryAfterSec));
+          res.status(429).json({
+            ok: false,
+            error: 'Too many sync requests. Please pause briefly and try again.',
           });
           return;
         }
@@ -2530,9 +2757,29 @@ async function startServer() {
       if (requestedRole === 'student') {
         const verifiedStudent = resolveStudentSession(req, true);
         if (!verifiedStudent) {
+          const anonLimit = unauthSyncLimiter.check(`sync:anon:${getClientIpKey(req)}`);
+          if (!anonLimit.allowed) {
+            res.setHeader('Retry-After', String(anonLimit.retryAfterSec));
+            res.status(429).json({
+              ok: false,
+              error: 'Too many sync requests. Please pause briefly and try again.',
+            });
+            return;
+          }
           res.status(401).json({
             ok: false,
             error: 'Unauthorized Student sync. Please sign in again.',
+          });
+          return;
+        }
+
+        // Per-Student-ID sync quota so 300 students on one college Wi-Fi IP never block each other
+        const stuLimit = studentSyncLimiter.check(`sync:student:${verifiedStudent.id}`);
+        if (!stuLimit.allowed) {
+          res.setHeader('Retry-After', String(stuLimit.retryAfterSec));
+          res.status(429).json({
+            ok: false,
+            error: 'Too many answer sync requests for your account. Please pause a few seconds and try again.',
           });
           return;
         }
@@ -2552,7 +2799,76 @@ async function startServer() {
 
         if (incomingState && typeof incomingState === 'object') {
           const verifiedId = String(canonicalStudent.id);
+
+          // Pre-grade incoming attempts asynchronously BEFORE merging into the latest memoryStore.state
+          // so concurrent student syncs never overwrite each other's updates across await boundaries.
+          // Also enforce the Admin retake approval gate BEFORE grading so unauthorized retake attempts
+          // cannot even consume server compiler cycles.
+          const snapshotBeforeGrade = memoryStore.state;
+          const existingAttemptsSnapshot: any[] = Array.isArray(snapshotBeforeGrade.attempts)
+            ? snapshotBeforeGrade.attempts
+            : [];
+          const existingRetakeRequestsSnapshot: any[] = Array.isArray(
+            snapshotBeforeGrade.retakeRequests
+          )
+            ? snapshotBeforeGrade.retakeRequests
+            : [];
+
+          const preAuthorizedIncomingAttempts: any[] = Array.isArray(incomingState.attempts)
+            ? incomingState.attempts.filter((a: any) => {
+                if (String(a?.studentId || '') !== verifiedId) return false;
+                const attId = String(a?.id || '');
+                const examId = String(a?.examId || '');
+                if (!attId || !examId) return false;
+                const alreadyExists = existingAttemptsSnapshot.some(
+                  (e: any) => String(e?.id || '') === attId
+                );
+                if (alreadyExists) return true;
+                const finishedForExam = existingAttemptsSnapshot.filter(
+                  (e: any) =>
+                    String(e?.studentId || '') === verifiedId &&
+                    String(e?.examId || '') === examId &&
+                    e?.status !== 'in-progress'
+                );
+                if (finishedForExam.length === 0) return true;
+                // Require an unused Admin-approved retake grant for this student & exam
+                return existingRetakeRequestsSnapshot.some(
+                  (r: any) =>
+                    String(r?.studentId || '') === verifiedId &&
+                    String(r?.examId || '') === examId &&
+                    r?.status === 'approved' &&
+                    !r?.retakeAttemptId
+                );
+              })
+            : [];
+
+          const incomingOwnAttempts: any[] =
+            preAuthorizedIncomingAttempts.length > 0
+              ? await Promise.all(
+                  preAuthorizedIncomingAttempts.map((att: any) => {
+                    const prev = existingAttemptsSnapshot.find(
+                      (e: any) => String(e?.id || '') === String(att?.id || '')
+                    );
+                    return gradeStudentAttemptAuthoritatively(
+                      {
+                        ...att,
+                        studentId: verifiedId,
+                        studentName: canonicalStudent.name,
+                        studentRegId: canonicalStudent.studentId,
+                        studentEmail: canonicalStudent.email,
+                      },
+                      prev,
+                      snapshotBeforeGrade
+                    );
+                  })
+                )
+              : [];
+
+          // Re-read latest memoryStore.state synchronously after awaits to guarantee zero lost updates
           const nextState: Record<string, any> = { ...memoryStore.state };
+          let latestRetakeRequests: any[] = Array.isArray(nextState.retakeRequests)
+            ? nextState.retakeRequests.map((r: any) => ({ ...r }))
+            : [];
 
           // 1. Allow student to update ONLY their own editable contact/bio profile fields
           if (Array.isArray(incomingState.students)) {
@@ -2597,90 +2913,150 @@ async function startServer() {
             }
           }
 
-          // 2. Allow student to create/update ONLY their own exam attempts with server-authoritative grading
-          const existingAttempts: any[] = Array.isArray(nextState.attempts)
-            ? nextState.attempts
-            : [];
-          const existingCertificates: any[] = Array.isArray(nextState.certificates)
-            ? [...nextState.certificates]
-            : [];
-          const incomingOwnAttempts: any[] = Array.isArray(incomingState.attempts)
-            ? await Promise.all(
-                incomingState.attempts
-                  .filter((a: any) => String(a?.studentId || '') === verifiedId)
-                  .map((att: any) => {
-                    const prev = existingAttempts.find(
-                      (e: any) => String(e?.id || '') === String(att?.id || '')
-                    );
-                    return gradeStudentAttemptAuthoritatively(
-                      {
-                        ...att,
-                        studentId: verifiedId,
-                        studentName: canonicalStudent.name,
-                        studentRegId: canonicalStudent.studentId,
-                        studentEmail: canonicalStudent.email,
-                      },
-                      prev,
-                      nextState
-                    );
-                  })
-              )
-            : [];
-
+          // 2. Authoritatively enforce retake approval & consume single-use grants atomically,
+          // then merge accepted attempts and auto-issue certificates into latest state.
           if (incomingOwnAttempts.length > 0) {
+            const latestAttempts: any[] = Array.isArray(nextState.attempts)
+              ? nextState.attempts
+              : [];
+            const existingCertificates: any[] = Array.isArray(nextState.certificates)
+              ? [...nextState.certificates]
+              : [];
             const deletedSet = new Set<string>(
               Array.isArray(nextState.deletedIds) ? nextState.deletedIds : []
             );
-            nextState.attempts = mergeArrayById(
-              existingAttempts,
-              incomingOwnAttempts,
-              deletedSet,
-              false,
-              true
-            );
 
-            // Auto-issue merit certificate on the server for any passed graded attempt (unless revoked by admin)
+            const acceptedAttempts: any[] = [];
+            const workingAttempts: any[] = [...latestAttempts];
+
             for (const att of incomingOwnAttempts) {
-              if (
-                att.passed &&
-                (att.status === 'submitted' || att.status === 'published') &&
-                !deletedSet.has(`cert-revoked:${att.id}`) &&
-                !existingCertificates.some((c: any) => c?.attemptId === att.id)
-              ) {
-                const grade =
-                  att.percentage >= 90
-                    ? 'A+ (Distinction)'
-                    : att.percentage >= 80
-                    ? 'A (First Class)'
-                    : att.percentage >= 70
-                    ? 'B+ (Merit)'
-                    : 'B (Pass)';
-                existingCertificates.push({
-                  id: `cert-auto-${att.id}`,
-                  certificateNumber: `EF-2026-${String(att.subjectName || 'EXM')
-                    .slice(0, 3)
-                    .toUpperCase()}-${String(existingCertificates.length + 1).padStart(3, '0')}`,
-                  attemptId: att.id,
-                  examId: att.examId,
-                  examTitle: att.examTitle,
-                  subjectName: att.subjectName,
-                  studentId: verifiedId,
-                  studentName: canonicalStudent.name,
-                  studentRegId: canonicalStudent.studentId,
-                  section: normalizeServerSection(canonicalStudent.section),
-                  score: att.totalScore,
-                  maxScore: att.maxScore,
-                  percentage: att.percentage,
-                  grade,
-                  issuedAt: (att.submittedAt || new Date().toISOString()).split('T')[0],
-                  publishedToStudent: true,
-                  customRemarks:
-                    'Awarded for passing the proctored examination with verified distinction.',
-                  updatedAtMs: Date.now(),
+              const attId = String(att?.id || '');
+              const examId = String(att?.examId || '');
+              const existingCanonical = workingAttempts.find(
+                (e: any) => String(e?.id || '') === attId
+              );
+              if (existingCanonical) {
+                acceptedAttempts.push({
+                  ...att,
+                  attemptNumber:
+                    existingCanonical.attemptNumber ?? att.attemptNumber,
+                  retakeRequestId:
+                    existingCanonical.retakeRequestId ?? att.retakeRequestId,
                 });
+                continue;
               }
+
+              const finishedForExam = workingAttempts.filter(
+                (e: any) =>
+                  String(e?.studentId || '') === verifiedId &&
+                  String(e?.examId || '') === examId &&
+                  e?.status !== 'in-progress'
+              );
+              const existingInProgressForExam = workingAttempts.find(
+                (e: any) =>
+                  String(e?.studentId || '') === verifiedId &&
+                  String(e?.examId || '') === examId &&
+                  e?.status === 'in-progress'
+              );
+              if (existingInProgressForExam) {
+                // Prevent duplicate concurrent attempts for the same exam
+                continue;
+              }
+
+              if (finishedForExam.length === 0) {
+                const normalized = {
+                  ...att,
+                  attemptNumber: 1,
+                };
+                acceptedAttempts.push(normalized);
+                workingAttempts.push(normalized);
+                continue;
+              }
+
+              // Student already has >= 1 finished/terminated attempt -> require unused Admin-approved grant
+              const grantIdx = latestRetakeRequests.findIndex(
+                (r: any) =>
+                  String(r?.studentId || '') === verifiedId &&
+                  String(r?.examId || '') === examId &&
+                  r?.status === 'approved' &&
+                  !r?.retakeAttemptId
+              );
+              if (grantIdx === -1) {
+                // Drop unauthorized retake attempt silently on server
+                continue;
+              }
+
+              const grant = latestRetakeRequests[grantIdx];
+              const nowIso = new Date().toISOString();
+              const nowMs = Date.now();
+              latestRetakeRequests[grantIdx] = {
+                ...grant,
+                status: 'consumed',
+                consumedAt: nowIso,
+                retakeAttemptId: attId,
+                updatedAtMs: Math.max(nowMs, Number(grant.updatedAtMs || 0) + 1),
+              };
+              const authorizedAttempt = {
+                ...att,
+                attemptNumber: finishedForExam.length + 1,
+                retakeRequestId: grant.id,
+              };
+              acceptedAttempts.push(authorizedAttempt);
+              workingAttempts.push(authorizedAttempt);
             }
-            nextState.certificates = existingCertificates;
+
+            if (acceptedAttempts.length > 0) {
+              nextState.attempts = mergeArrayById(
+                latestAttempts,
+                acceptedAttempts,
+                deletedSet,
+                false,
+                true
+              );
+
+              // Auto-issue merit certificate on the server for any passed graded attempt (unless revoked by admin)
+              for (const att of acceptedAttempts) {
+                if (
+                  att.passed &&
+                  (att.status === 'submitted' || att.status === 'published') &&
+                  !deletedSet.has(`cert-revoked:${att.id}`) &&
+                  !existingCertificates.some((c: any) => c?.attemptId === att.id)
+                ) {
+                  const grade =
+                    att.percentage >= 90
+                      ? 'A+ (Distinction)'
+                      : att.percentage >= 80
+                      ? 'A (First Class)'
+                      : att.percentage >= 70
+                      ? 'B+ (Merit)'
+                      : 'B (Pass)';
+                  existingCertificates.push({
+                    id: `cert-auto-${att.id}`,
+                    certificateNumber: `EF-2026-${String(att.subjectName || 'EXM')
+                      .slice(0, 3)
+                      .toUpperCase()}-${String(existingCertificates.length + 1).padStart(3, '0')}`,
+                    attemptId: att.id,
+                    examId: att.examId,
+                    examTitle: att.examTitle,
+                    subjectName: att.subjectName,
+                    studentId: verifiedId,
+                    studentName: canonicalStudent.name,
+                    studentRegId: canonicalStudent.studentId,
+                    section: normalizeServerSection(canonicalStudent.section),
+                    score: att.totalScore,
+                    maxScore: att.maxScore,
+                    percentage: att.percentage,
+                    grade,
+                    issuedAt: (att.submittedAt || new Date().toISOString()).split('T')[0],
+                    publishedToStudent: true,
+                    customRemarks:
+                      'Awarded for passing the proctored examination with verified distinction.',
+                    updatedAtMs: Date.now(),
+                  });
+                }
+              }
+              nextState.certificates = existingCertificates;
+            }
           }
 
           // 3. Allow student to log ONLY their own proctoring violations
@@ -2706,7 +3082,107 @@ async function startServer() {
             }
           }
 
-          saveServerState({ updatedAt: Date.now(), state: nextState }, true);
+          // 4. Allow student to submit NEW pending retake requests for finished/terminated exams
+          // (Students can NEVER self-approve, modify existing requests, or bypass reason validation.)
+          if (Array.isArray(incomingState.retakeRequests)) {
+            const canonicalAttempts: any[] = Array.isArray(nextState.attempts)
+              ? nextState.attempts
+              : [];
+            const canonicalExams: any[] = Array.isArray(nextState.exams)
+              ? nextState.exams
+              : [];
+            const canonicalSubjects: any[] = Array.isArray(nextState.subjects)
+              ? nextState.subjects
+              : [];
+            const maxViolationsAllowed =
+              Number(nextState?.settings?.maxViolationsAllowed) || 3;
+
+            for (const reqItem of incomingState.retakeRequests) {
+              if (!reqItem || String(reqItem?.studentId || '') !== verifiedId) continue;
+              const reqId = sanitizeText(String(reqItem?.id || ''), 120).trim();
+              const examId = String(reqItem?.examId || '').trim();
+              if (!reqId || !examId) continue;
+
+              // Never allow student to overwrite an existing retake request record
+              if (latestRetakeRequests.some((r: any) => String(r?.id || '') === reqId)) {
+                continue;
+              }
+
+              const reason = sanitizeText(String(reqItem?.reason || ''), 600).trim();
+              if (reason.length < 10) continue;
+
+              const canonicalExam = canonicalExams.find(
+                (e: any) => String(e?.id || '') === examId
+              );
+              if (!canonicalExam) continue;
+
+              const studentExamAttempts = canonicalAttempts.filter(
+                (a: any) =>
+                  String(a?.studentId || '') === verifiedId &&
+                  String(a?.examId || '') === examId
+              );
+              const hasInProgress = studentExamAttempts.some(
+                (a: any) => a?.status === 'in-progress'
+              );
+              const finishedAttempts = studentExamAttempts
+                .filter((a: any) => a?.status !== 'in-progress')
+                .sort(
+                  (a: any, b: any) =>
+                    new Date(b.submittedAt || b.startedAt || 0).getTime() -
+                    new Date(a.submittedAt || a.startedAt || 0).getTime()
+                );
+              if (hasInProgress || finishedAttempts.length === 0) continue;
+
+              // Do not create duplicate pending or already-approved retake requests
+              const hasActiveRequest = latestRetakeRequests.some(
+                (r: any) =>
+                  String(r?.studentId || '') === verifiedId &&
+                  String(r?.examId || '') === examId &&
+                  (r?.status === 'pending' ||
+                    (r?.status === 'approved' && !r?.retakeAttemptId))
+              );
+              if (hasActiveRequest) continue;
+
+              const latestFinished = finishedAttempts[0];
+              const wasTerminated = Boolean(
+                latestFinished?.terminatedByProctoring ||
+                  Number(latestFinished?.violationCount || 0) >= maxViolationsAllowed
+              );
+              const subject = canonicalSubjects.find(
+                (s: any) => String(s?.id || '') === String(canonicalExam.subjectId || '')
+              );
+              const nowIso = new Date().toISOString();
+
+              latestRetakeRequests.unshift({
+                id: reqId,
+                studentId: verifiedId,
+                studentName: canonicalStudent.name,
+                studentRegId: canonicalStudent.studentId,
+                studentEmail: canonicalStudent.email,
+                section: normalizeServerSection(canonicalStudent.section),
+                examId,
+                examTitle: canonicalExam.title || latestFinished.examTitle || 'Examination',
+                subjectName:
+                  subject?.name || latestFinished.subjectName || 'AI & Data Science',
+                previousAttemptId: latestFinished.id,
+                previousAttemptStatus: wasTerminated ? 'terminated' : 'completed',
+                previousScorePercentage: Number(latestFinished.percentage || 0),
+                previousViolationCount: Number(latestFinished.violationCount || 0),
+                reason,
+                source: 'student-request',
+                status: 'pending',
+                requestedAt: nowIso,
+                updatedAtMs: Date.now(),
+              });
+            }
+          }
+
+          nextState.retakeRequests = latestRetakeRequests;
+
+          // Update in-memory store immediately and coalesce disk writes asynchronously (~1s window)
+          saveServerState({ updatedAt: Date.now(), state: nextState }, true, {
+            deferDiskFlush: true,
+          });
         }
 
         const refreshedStudent =
@@ -2716,6 +3192,16 @@ async function startServer() {
             verifiedStudent.studentId
           ) || canonicalStudent;
         res.json(buildStudentStateView(memoryStore, refreshedStudent));
+        return;
+      }
+
+      const anonFallbackLimit = unauthSyncLimiter.check(`sync:anon:${getClientIpKey(req)}`);
+      if (!anonFallbackLimit.allowed) {
+        res.setHeader('Retry-After', String(anonFallbackLimit.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          error: 'Too many sync requests. Please pause briefly and try again.',
+        });
         return;
       }
 
@@ -2781,6 +3267,7 @@ async function startServer() {
       }
       next();
     });
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -2788,10 +3275,32 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  const PORT = Number(process.env.PORT) || 3000;
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ExamFlow server running on http://0.0.0.0:${PORT} (prod=${isProd})`);
+  const rawPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT) || 3000;
+  const PORT =
+    Number.isFinite(rawPort) &&
+    rawPort > 0 &&
+    (!Number.isFinite(nginxPort) || nginxPort <= 0 || rawPort !== nginxPort)
+      ? rawPort
+      : defaultAppPort;
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `ExamFlow server running on http://0.0.0.0:${PORT} (prod=${isProd})`
+    );
   });
+  server.on('error', (err) => {
+    console.error(`[ExamFlow] Failed to bind port ${PORT}:`, err);
+    process.exit(1);
+  });
+
+  const handleGracefulShutdown = () => {
+    flushServerStateToDiskSync();
+    server.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', handleGracefulShutdown);
+  process.once('SIGINT', handleGracefulShutdown);
 }
 
 startServer().catch((err) => {

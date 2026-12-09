@@ -78,19 +78,19 @@ export const InstitutionalHeaderBrand: React.FC<InstitutionalHeaderBrandProps> =
                     : compact
                       ? 'text-xs sm:text-[15px]'
                       : 'text-sm sm:text-[16px]'
-              } font-black tracking-wide text-white uppercase leading-none`}
+              } font-black tracking-wide text-slate-900 dark:text-white uppercase leading-none`}
             >
               PANIMALAR
             </span>
             <span
               className={`${
                 heroHeader
-                  ? 'text-[11px] sm:text-[13px] text-white'
+                  ? 'text-[11px] sm:text-[13px] text-slate-800 dark:text-white'
                   : large
-                    ? 'text-[11px] sm:text-xs text-slate-200'
+                    ? 'text-[11px] sm:text-xs text-slate-700 dark:text-slate-200'
                     : compact
-                      ? 'text-[10px] text-slate-200'
-                      : 'text-[10px] sm:text-[11px] text-slate-200'
+                      ? 'text-[10px] text-slate-700 dark:text-slate-200'
+                      : 'text-[10px] sm:text-[11px] text-slate-700 dark:text-slate-200'
               } font-extrabold tracking-wider uppercase leading-none`}
             >
               ENGINEERING COLLEGE
@@ -111,7 +111,7 @@ export const InstitutionalHeaderBrand: React.FC<InstitutionalHeaderBrandProps> =
             </span>
             <span
               className={`${
-                heroHeader ? 'text-slate-200' : 'text-slate-300'
+                heroHeader ? 'text-slate-600 dark:text-slate-200' : 'text-slate-600 dark:text-slate-300'
               } hidden sm:inline`}
             >
               Affiliated to Anna University, Chennai
@@ -123,7 +123,7 @@ export const InstitutionalHeaderBrand: React.FC<InstitutionalHeaderBrandProps> =
               heroHeader
                 ? 'text-[11px] sm:text-xs mt-1.5'
                 : 'text-[10px] sm:text-[11px] mt-1'
-            } font-bold text-cyan-400 tracking-wide leading-none`}
+            } font-bold text-cyan-700 dark:text-cyan-400 tracking-wide leading-none`}
           >
             Department of AI and Data Science
           </div>
@@ -141,15 +141,15 @@ export const InstitutionalHeaderBrand: React.FC<InstitutionalHeaderBrandProps> =
                 : compact
                   ? 'text-lg sm:text-xl'
                   : 'text-lg sm:text-[22px]'
-          } font-black tracking-tight text-white leading-none`}
+          } font-black tracking-tight text-slate-900 dark:text-white leading-none`}
         >
           Exam
-          <span className="bg-gradient-to-r from-purple-400 via-violet-400 to-cyan-400 bg-clip-text text-transparent">
+          <span className="bg-gradient-to-r from-violet-600 via-purple-600 to-cyan-600 dark:from-purple-400 dark:via-violet-400 dark:to-cyan-400 bg-clip-text text-transparent">
             Flow
           </span>
         </div>
         {arenaSubtitle && (
-          <div className="text-[10px] sm:text-[11px] mt-0.5 font-medium text-slate-400 leading-none">
+          <div className="text-[10px] sm:text-[11px] mt-0.5 font-medium text-slate-500 dark:text-slate-400 leading-none">
             {arenaSubtitle}
           </div>
         )}

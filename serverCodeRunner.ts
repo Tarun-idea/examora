@@ -4,7 +4,6 @@ import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
-import { transform as esbuildTransform } from 'esbuild';
 import type { ProgrammingLanguage, TestCase, TestCaseResult } from './src/utils/examLogic.ts';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -627,9 +626,27 @@ async function runSandboxFallbackBatch(
       ? Math.min(25000, 10000 + inputs.length * 1500)
       : Math.min(15000, 3500 + inputs.length * 1500);
 
+  const resolvedTmpDir = fs.realpathSync(tmpDir);
+  const resolvedWorkerPath = fs.realpathSync(SANDBOX_WORKER_PATH);
+  const resolvedNodeModulesDir = path.resolve(path.dirname(resolvedWorkerPath), 'node_modules');
+  const workerArgs =
+    language === 'python'
+      ? ['--no-warnings', resolvedWorkerPath, '--batch', language, srcPath]
+      : [
+          '--no-warnings',
+          '--permission',
+          `--allow-fs-read=${resolvedTmpDir}`,
+          `--allow-fs-read=${resolvedWorkerPath}`,
+          `--allow-fs-read=${resolvedNodeModulesDir}`,
+          resolvedWorkerPath,
+          '--batch',
+          language,
+          srcPath,
+        ];
+
   const workerRes = await runProcessIsolated(
     process.execPath,
-    [SANDBOX_WORKER_PATH, '--batch', language, srcPath],
+    workerArgs,
     {
       cwd: tmpDir,
       stdin: JSON.stringify(inputs),
@@ -739,8 +756,15 @@ export function checkSandboxSafety(
       { pattern: /\b(execl|execle|execlp|execv|execve|execvp|execvpe)\s*\(/, label: 'exec*()' },
       { pattern: /\bsyscall\s*\(/, label: 'syscall()' },
       { pattern: /\bsocket\s*\(/, label: 'socket()' },
-      { pattern: /\bfopen\s*\(\s*"\s*\//, label: 'absolute path fopen()' },
-      { pattern: /#\s*include\s*<\s*(sys\/socket\.h|netinet\/|arpa\/|unistd\.h|dlfcn\.h|spawn\.h)/, label: 'restricted system header' },
+      { pattern: /\b(dlopen|dlsym)\s*\(/, label: 'dynamic loader call' },
+      { pattern: /\b(openat|opendir|freopen)\s*\(/, label: 'low-level file open()' },
+      { pattern: /(?<![.\w>])\bopen\s*\(\s*(?:"|[^,)]+,)/, label: 'low-level POSIX open()' },
+      { pattern: /\b(unlink|unlinkat|chmod|chown)\s*\(/, label: 'filesystem mutation call' },
+      { pattern: /(?<![.\w>:])\b(?:remove|rename)\s*\(\s*(?:"|[^,)]+\s*(?:,\s*[^,)]+\s*)?\))/, label: 'filesystem mutation call' },
+      { pattern: /\bfopen\s*\(\s*"\s*(?:\/|\.\.)/, label: 'restricted path fopen()' },
+      { pattern: /#\s*(?:include|include_next|embed)\s*[<"]\s*(?:\/|\.\.|\\)/, label: 'restricted file path #include/#embed' },
+      { pattern: /#\s*include\s*[<"]\s*(?:sys\/socket\.h|sys\/syscall\.h|sys\/mman\.h|sys\/stat\.h|netinet\/|arpa\/|unistd\.h|dlfcn\.h|spawn\.h|fcntl\.h|dirent\.h)/, label: 'restricted system header' },
+      { pattern: /\b(?:__asm__|__asm|asm)\s*(?:volatile\s*)?\(/, label: 'inline assembly' },
     ];
     for (const rule of cBlocked) {
       if (rule.pattern.test(code)) {
@@ -752,10 +776,11 @@ export function checkSandboxSafety(
       { pattern: /\b(import\s+subprocess|from\s+subprocess\b)/, label: 'subprocess module' },
       { pattern: /\b(import\s+socket|from\s+socket\b)/, label: 'socket module' },
       { pattern: /\b(import\s+urllib|from\s+urllib\b|import\s+http\b|from\s+http\b|import\s+requests\b)/, label: 'network modules' },
-      { pattern: /\b(import\s+shutil|from\s+shutil\b|import\s+ctypes|from\s+ctypes\b|import\s+pty\b)/, label: 'system/ctypes module' },
+      { pattern: /\b(import\s+shutil|from\s+shutil\b|import\s+ctypes|from\s+ctypes\b|import\s+pty\b|import\s+importlib|from\s+importlib\b)/, label: 'system/dynamic-loader module' },
+      { pattern: /\b(import\s+js\b|from\s+js\b|import\s+pyodide\b|from\s+pyodide\b|pyodide_js|_pyodide|import\s+emscripten\b|from\s+emscripten\b)/, label: 'runtime bridge module' },
       { pattern: /\bos\s*\.\s*(system|popen|exec|spawn|fork|remove|unlink|rmdir|environ|listdir|walk|scandir)\b/, label: 'os process/file call' },
       { pattern: /\b__import__\s*\(/, label: 'dynamic __import__()' },
-      { pattern: /\bopen\s*\(\s*['"]\s*\//, label: 'absolute file open()' },
+      { pattern: /\bopen\s*\(\s*['"]\s*(?:\/|\.\.)/, label: 'restricted file open()' },
     ];
     for (const rule of pyBlocked) {
       if (rule.pattern.test(code)) {
@@ -764,9 +789,10 @@ export function checkSandboxSafety(
     }
   } else if (language === 'javascript' || language === 'typescript') {
     const jsBlocked: Array<{ pattern: RegExp; label: string }> = [
-      { pattern: /child_process|worker_threads|\bcluster\b|\bnet\b|\bdgram\b|\btls\b/, label: 'process/network module' },
-      { pattern: /\bprocess\s*\.\s*(env|kill|binding|dlopen|mainModule)\b/, label: 'process internals' },
-      { pattern: /\bfetch\s*\(/, label: 'network fetch()' },
+      { pattern: /child_process|worker_threads|\bcluster\b|\bnet\b|\bdgram\b|\btls\b|\bhttps?\b|\bhttp2\b|\bdns\b/, label: 'process/network module' },
+      { pattern: /\bprocess\s*\.\s*(env|kill|binding|dlopen|mainModule|getBuiltinModule)\b/, label: 'process internals' },
+      { pattern: /\b(fetch|WebSocket|XMLHttpRequest|EventSource)\s*\(/, label: 'network client call' },
+      { pattern: /\bimport\s*\(/, label: 'dynamic import()' },
     ];
     for (const rule of jsBlocked) {
       if (rule.pattern.test(code)) {
@@ -1395,14 +1421,79 @@ async function prepareExecutable(
       const msg = sanitizeCompilerOutput(check.stderr || check.stdout, tmpDir);
       return {
         command: tc.binaryPath,
-        args: ['-I', '-B', 'main.py'],
+        args: ['-I', '-B', '__ef_py_runner.py'],
         compilerLabel,
         compileError: msg || 'Python syntax error.',
       };
     }
+    // Runtime CPython audit-hook wrapper confining file/process/network access to tmpDir
+    const pyRunnerPath = path.join(tmpDir, '__ef_py_runner.py');
+    const resolvedTmpDir = fs.realpathSync(tmpDir);
+    const pyRunnerScript = `import os, sys
+_ALLOWED_DIR = os.path.realpath(${JSON.stringify(resolvedTmpDir)})
+_STDLIB_PREFIXES = tuple(
+    os.path.realpath(p) for p in sys.path if isinstance(p, str) and p and os.path.isdir(p)
+)
+_BLOCKED_EVENTS = frozenset({
+    'os.system', 'os.popen', 'subprocess.Popen',
+    'os.exec', 'os.spawn', 'os.fork', 'os.posix_spawn',
+    'os.remove', 'os.unlink', 'os.rmdir', 'os.rename', 'os.replace',
+    'os.chmod', 'os.chown', 'os.mkdir', 'os.walk',
+    'shutil.rmtree', 'shutil.copyfile', 'shutil.move',
+    'socket.connect', 'socket.bind', 'socket.getaddrinfo', 'socket.gethostbyname',
+    'urllib.Request', 'http.client.connect', 'ctypes.dlopen', 'ctypes.dlsym',
+})
+with open('main.py', 'r', encoding='utf-8') as _fh:
+    _SRC = _fh.read()
+_CODE = compile(_SRC, 'main.py', 'exec')
+def _ef_is_allowed_path(raw_target, allow_stdlib=True):
+    if raw_target is None:
+        p = os.getcwd()
+    elif isinstance(raw_target, bytes):
+        p = raw_target.decode('utf-8', 'ignore')
+    elif isinstance(raw_target, str):
+        p = raw_target
+    else:
+        try:
+            p = os.fspath(raw_target)
+            if isinstance(p, bytes):
+                p = p.decode('utf-8', 'ignore')
+        except Exception:
+            return False
+    rp = os.path.realpath(p)
+    if rp == _ALLOWED_DIR or rp.startswith(_ALLOWED_DIR + os.sep):
+        return True
+    if allow_stdlib and any(rp == sp or rp.startswith(sp + os.sep) for sp in _STDLIB_PREFIXES):
+        return True
+    return False
+def _ef_audit_hook(event, args):
+    if event in _BLOCKED_EVENTS:
+        raise PermissionError(f'Sandbox Security Restriction: {event} is not allowed.')
+    if event in ('os.listdir', 'os.scandir'):
+        target = args[0] if len(args) > 0 else None
+        if isinstance(target, int) or not _ef_is_allowed_path(target, allow_stdlib=True):
+            raise PermissionError('Sandbox Security Restriction: directory listing outside sandbox is blocked.')
+        return
+    if event == 'open':
+        target = args[0] if len(args) > 0 else None
+        mode = str(args[1]) if len(args) > 1 and args[1] is not None else 'r'
+        if isinstance(target, int):
+            if target not in (0, 1, 2):
+                raise PermissionError('Sandbox Security Restriction: raw file descriptor access is blocked.')
+            return
+        is_write = any(ch in mode for ch in ('w', 'a', 'x', '+'))
+        if is_write and not _ef_is_allowed_path(target, allow_stdlib=False):
+            raise PermissionError('Sandbox Security Restriction: filesystem writes are blocked.')
+        if not _ef_is_allowed_path(target, allow_stdlib=(not is_write)):
+            raise PermissionError('Sandbox Security Restriction: file access outside sandbox is blocked.')
+sys.addaudithook(_ef_audit_hook)
+_ns = {'__name__': '__main__', '__file__': 'main.py'}
+exec(_CODE, _ns, _ns)
+`;
+    fs.writeFileSync(pyRunnerPath, pyRunnerScript, 'utf8');
     return {
       command: tc.binaryPath,
-      args: ['-I', '-B', 'main.py'],
+      args: ['-I', '-B', '__ef_py_runner.py'],
       compilerLabel,
     };
   }
@@ -1412,6 +1503,7 @@ async function prepareExecutable(
     const sourcefile = isTs ? 'main.ts' : 'main.js';
     let compiledBody = '';
     try {
+      const { transform: esbuildTransform } = await import('esbuild');
       const transformed = await esbuildTransform(code, {
         loader: isTs ? 'ts' : 'js',
         format: 'cjs',
@@ -1430,17 +1522,23 @@ async function prepareExecutable(
     }
 
     const srcPath = path.join(tmpDir, 'main.cjs');
-    // Define a lazy globalThis.INPUT getter so both ExamFlow templates (INPUT)
-    // and standard Node stdin scripts (fs.readFileSync(0, 'utf8') / process.stdin / import fs)
-    // work seamlessly without draining fd 0 ahead of user code.
+    // Define lazy globalThis.INPUT / globalThis.input getters, redirect /dev/stdin to fd 0,
+    // AND lock down Node's module loader + network globals so obfuscated require('ht'+'tp') or
+    // globalThis['fetch']() cannot perform outbound network/SSRF calls from student code.
     const wrapped = [
-      `(() => { const __fs = require('fs'); let __cached; Object.defineProperty(globalThis, 'INPUT', { configurable: true, get() { if (__cached === undefined) { try { __cached = __fs.readFileSync(0, 'utf8'); } catch { __cached = ''; } } return __cached; } }); })();`,
+      `(() => { const __Module = require('module'); const __fs = require('fs'); const __origRead = __fs.readFileSync.bind(__fs); const __safeFs = { readFileSync(p, ...rest) { if (p === 0 || p === '/dev/stdin' || p === '/dev/fd/0') return __origRead(0, ...rest); throw new Error('Sandbox Security Restriction: filesystem reads are restricted to stdin.'); } }; let __cached; const __readStdin = () => { if (__cached === undefined) { try { __cached = __origRead(0, 'utf8'); } catch { __cached = ''; } } return __cached; }; for (const __k of ['INPUT', 'input']) { Object.defineProperty(globalThis, __k, { configurable: true, get() { return __readStdin(); }, set(v) { Object.defineProperty(globalThis, __k, { value: v, writable: true, enumerable: true, configurable: true }); } }); } const __allowedMods = new Set(['readline', 'path', 'util', 'crypto', 'buffer', 'string_decoder', 'stream', 'events', 'assert', 'querystring', 'url', 'zlib']); const __origLoad = __Module._load.bind(__Module); __Module._load = function(request, parent, isMain) { const __norm = String(request || '').replace(/^node:/, ''); if (__norm === 'fs') return __safeFs; if (!__allowedMods.has(__norm)) { throw new Error('Sandbox Security Restriction: module "' + __norm + '" is not allowed.'); } return __origLoad(request, parent, isMain); }; for (const __netGlobal of ['fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource', 'Request', 'Response', 'Headers']) { try { Object.defineProperty(globalThis, __netGlobal, { value: undefined, writable: false, configurable: false }); } catch {} } for (const __procFn of ['getBuiltinModule', 'binding', 'dlopen', 'kill', 'mainModule']) { try { Object.defineProperty(process, __procFn, { value: undefined, writable: false, configurable: false }); } catch {} } })();`,
       compiledBody,
     ].join('\n');
     fs.writeFileSync(srcPath, wrapped, 'utf8');
+    const resolvedTmpDir = fs.realpathSync(tmpDir);
     return {
       command: process.execPath || '/usr/local/bin/node',
-      args: ['--no-warnings', 'main.cjs'],
+      args: [
+        '--no-warnings',
+        '--permission',
+        `--allow-fs-read=${resolvedTmpDir}`,
+        'main.cjs',
+      ],
       compilerLabel,
     };
   }
@@ -1590,9 +1688,15 @@ try {
 }
 `;
     fs.writeFileSync(runnerPath, sqlRunnerScript, 'utf8');
+    const resolvedTmpDir = fs.realpathSync(tmpDir);
     return {
       command: process.execPath || '/usr/local/bin/node',
-      args: ['--no-warnings', 'sql_runner.mjs'],
+      args: [
+        '--no-warnings',
+        '--permission',
+        `--allow-fs-read=${resolvedTmpDir}`,
+        'sql_runner.mjs',
+      ],
       compilerLabel,
     };
   }

@@ -67,6 +67,9 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
   const [previewCodeResults, setPreviewCodeResults] = useState<
     TestCaseResult[] | null
   >(null);
+  const [previewCodeError, setPreviewCodeError] = useState<string | null>(null);
+  const [previewCompilerLabel, setPreviewCompilerLabel] = useState<string | null>(null);
+  const [isRunningPreviewCode, setIsRunningPreviewCode] = useState<boolean>(false);
 
   const normalizeQ = (raw: any) => {
     const qType =
@@ -291,11 +294,13 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
       ? 'OFFICIAL_ANSWER_KEY_AND_RUBRIC'
       : 'CANDIDATE_QUESTION_PAPER';
 
-    const escapeHtml = (str: string) =>
-      String(str || '')
+    const escapeHtml = (str: unknown) =>
+      String(str ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 
     const questionsHtml = normalizedQuestions
       .map((q, idx) => {
@@ -338,13 +343,13 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
             .map(
               (tc, tIdx) =>
                 `<div style="font-family:monospace; font-size:12px; margin-top:4px; padding:6px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:4px;">
-                  <strong>${tc.isHidden ? 'Hidden' : 'Sample'} Case #${tIdx + 1} (${tc.marks} marks):</strong> Input: <code>${escapeHtml(tc.input)}</code> | Expected Output: <code>${escapeHtml(tc.expectedOutput)}</code>
+                  <strong>${tc.isHidden ? 'Hidden' : 'Sample'} Case #${tIdx + 1} (${escapeHtml(tc.marks)} marks):</strong> Input: <code>${escapeHtml(tc.input)}</code> | Expected Output: <code>${escapeHtml(tc.expectedOutput)}</code>
                 </div>`
             )
             .join('');
           detailsHtml = `
             <div style="margin-top:8px; font-size:12px; color:#334155;">
-              <strong>Target Language:</strong> ${(q.codingLanguage || 'python').toUpperCase()}
+              <strong>Target Language:</strong> ${escapeHtml((q.codingLanguage || 'python').toUpperCase())}
             </div>
             ${tcs}
           `;
@@ -360,9 +365,9 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
         return `
           <div style="padding: 14px 0; border-bottom: 1px solid #e2e8f0; page-break-inside: avoid;">
             <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-              <div style="font-weight:700; font-size:14px; color:#0f172a; white-space:pre-wrap; font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;">Q${idx + 1}. [${q.questionType.toUpperCase()}] ${escapeHtml(q.questionText)}</div>
+              <div style="font-weight:700; font-size:14px; color:#0f172a; white-space:pre-wrap; font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;">Q${idx + 1}. [${escapeHtml(q.questionType.toUpperCase())}] ${escapeHtml(q.questionText)}</div>
               <div style="font-weight:700; font-size:12px; color:#334155; white-space:nowrap; margin-left:12px;">
-                [${q.marks} Marks]
+                [${escapeHtml(q.marks)} Marks]
               </div>
             </div>
             ${detailsHtml}
@@ -376,7 +381,7 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${exam.title} - ${modeLabel}</title>
+  <title>${escapeHtml(exam.title)} - ${escapeHtml(modeLabel)}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; color: #0f172a; max-width: 820px; margin: 28px auto; padding: 0 20px; line-height: 1.5; }
     @media print {
@@ -392,13 +397,13 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
         <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:1px; color:#475569;">
           Panimalar Engineering College — Department of AI &amp; Data Science
         </div>
-        <h1 style="margin:4px 0 0 0; font-size:20px;">${exam.title}</h1>
-        <div style="font-size:13px; color:#334155; font-weight:600;">Course Subject: ${exam.subjectName || 'General Assessment'}</div>
+        <h1 style="margin:4px 0 0 0; font-size:20px;">${escapeHtml(exam.title)}</h1>
+        <div style="font-size:13px; color:#334155; font-weight:600;">Course Subject: ${escapeHtml(exam.subjectName || 'General Assessment')}</div>
       </div>
       <div style="text-align:right; font-size:12px;">
-        <div><strong>Duration:</strong> ${exam.durationMinutes} Minutes</div>
-        <div><strong>Maximum Marks:</strong> ${exam.totalMarks}</div>
-        <div><strong>Passing Marks:</strong> ${exam.passingMarks}</div>
+        <div><strong>Duration:</strong> ${escapeHtml(exam.durationMinutes)} Minutes</div>
+        <div><strong>Maximum Marks:</strong> ${escapeHtml(exam.totalMarks)}</div>
+        <div><strong>Passing Marks:</strong> ${escapeHtml(exam.passingMarks)}</div>
         <div style="margin-top:4px; padding:2px 8px; background:${includeAnswerKey ? '#fef3c7' : '#e0f2fe'}; color:${includeAnswerKey ? '#92400e' : '#0369a1'}; font-weight:700; border-radius:4px; display:inline-block;">
           ${includeAnswerKey ? 'CONFIDENTIAL ANSWER KEY' : 'CANDIDATE QUESTION PAPER'}
         </div>
@@ -410,7 +415,7 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
       <div style="border:1px solid #cbd5e1; padding:8px; border-radius:4px;"><strong>Section (A-L):</strong> Sec-_____</div>
     </div>
     <div style="font-size:12px; color:#475569;">
-      <strong>Instructions:</strong> ${exam.instructions || 'Answer all questions clearly. Write legibly and show all required steps.'}
+      <strong>Instructions:</strong> ${escapeHtml(exam.instructions || 'Answer all questions clearly. Write legibly and show all required steps.')}
     </div>
   </div>
   ${questionsHtml}
@@ -786,19 +791,19 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
           /* ========================================================= */
           /* MODE 2: LIVE STUDENT EXAM SCREEN VIEW (POST-PUBLISH VIEW) */
           /* ========================================================= */
-          <div className="mt-4 flex-1 overflow-y-auto rounded-2xl border border-purple-500/30 bg-[#0B1426] text-white flex flex-col">
+          <div className="mt-4 flex-1 overflow-y-auto rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30 bg-[#FAF9F7] dark:bg-[#0B1426] text-slate-900 dark:text-white flex flex-col">
             {/* Simulated Lockdown Top Bar */}
-            <div className="bg-[#080B24] border-b border-purple-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="bg-white dark:bg-[#080B24] border-b border-[#E4E1DA] dark:border-purple-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <span className="px-2.5 py-1 rounded-lg bg-purple-600/25 border border-purple-400/40 text-purple-200 text-[11px] font-mono font-bold flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="px-2.5 py-1 rounded-lg bg-violet-50 dark:bg-purple-600/25 border border-violet-200 dark:border-purple-400/40 text-violet-700 dark:text-purple-200 text-[11px] font-mono font-bold flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#0E7490] dark:text-cyan-400" />
                   POST-PUBLISH STUDENT SCREEN PREVIEW
                 </span>
                 <div>
-                  <div className="text-sm font-extrabold text-white">
+                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
                     {exam.title}
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
                     Subject: {exam.subjectName || 'General'} · Assigned Sections:{' '}
                     {((exam as StoreExam).assignedCohorts || ['A']).join(', ')}
                   </div>
@@ -806,11 +811,11 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
               </div>
 
               <div className="flex items-center gap-3">
-                <div className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-mono font-bold flex items-center gap-1.5">
+                <div className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-mono font-bold flex items-center gap-1.5">
                   <ShieldAlert className="w-3.5 h-3.5" />
                   Violations: 0 / 3
                 </div>
-                <div className="px-3.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-sky-300 font-mono text-sm font-extrabold flex items-center gap-2">
+                <div className="px-3.5 py-1.5 rounded-xl bg-[#F3F1EC] dark:bg-slate-900 border border-[#E4E1DA] dark:border-slate-700 text-[#0E7490] dark:text-sky-300 font-mono text-sm font-extrabold flex items-center gap-2">
                   <Clock className="w-4 h-4" />
                   {exam.durationMinutes}:00
                 </div>
@@ -925,7 +930,7 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                     {/* Coding Sandbox Interactive Preview */}
                     {activeStudentQ.questionType === 'coding' && (
                       <div className="space-y-3 pt-1">
-                        <div className="rounded-2xl overflow-hidden border border-slate-800 bg-[#070E22]">
+                        <div className="code-editor-dark rounded-2xl overflow-hidden border border-slate-800 bg-[#070E22]">
                           <div className="px-4 py-2 bg-[#0F1B38] border-b border-slate-800 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                               <Code2 className="w-4 h-4 text-sky-400" />
@@ -944,7 +949,9 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
 
                             <button
                               type="button"
+                              disabled={isRunningPreviewCode}
                               onClick={async () => {
+                                if (isRunningPreviewCode) return;
                                 const lang = normalizeToNativeLanguage(
                                   activeStudentQ.codingLanguage
                                 );
@@ -952,18 +959,42 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                                   previewCode[activeStudentQ.id] ??
                                   (activeStudentQ.starterCode ||
                                     STARTER_CODE_TEMPLATES[lang]);
-                                const res = await examStore.runCodeTestCases({
-                                  code,
-                                  language: lang,
-                                  testCases: activeStudentQ.testCases,
-                                  maxMarks: activeStudentQ.marks,
-                                });
-                                setPreviewCodeResults(res.results);
+                                setIsRunningPreviewCode(true);
+                                setPreviewCodeError(null);
+                                try {
+                                  const res = await examStore.runCodeTestCases({
+                                    code,
+                                    language: lang,
+                                    testCases: activeStudentQ.testCases,
+                                    maxMarks: activeStudentQ.marks,
+                                  });
+                                  setPreviewCompilerLabel(res.compilerLabel || null);
+                                  if (!res.ok) {
+                                    setPreviewCodeResults(null);
+                                    setPreviewCodeError(
+                                      res.compilationError ||
+                                        res.error ||
+                                        'Could not reach the compiler server. Please try again.'
+                                    );
+                                  } else {
+                                    setPreviewCodeResults(res.results);
+                                    setPreviewCodeError(res.compilationError || null);
+                                  }
+                                } catch {
+                                  setPreviewCodeResults(null);
+                                  setPreviewCodeError(
+                                    'Could not reach the compiler server. Please try again.'
+                                  );
+                                } finally {
+                                  setIsRunningPreviewCode(false);
+                                }
                               }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                             >
                               <Play className="w-3 h-3 fill-white" />
-                              Compile &amp; Run Tests
+                              {isRunningPreviewCode
+                                ? 'Compiling...'
+                                : 'Compile & Run Tests'}
                             </button>
                           </div>
 
@@ -984,12 +1015,28 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                                 [activeStudentQ.id]: e.target.value,
                               }))
                             }
-                            className="w-full p-3.5 bg-[#070E22] text-emerald-400 font-mono text-xs focus:outline-none"
+                            className="code-editor-input w-full p-3.5 bg-[#070E22] text-emerald-400 font-mono text-xs focus:outline-none"
                           />
                         </div>
 
-                        {previewCodeResults && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {previewCodeError && (
+                          <div className="code-editor-dark p-3 rounded-xl bg-red-950/90 border border-red-500/40 text-red-100 space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-red-300">
+                              <span>Compilation / Runtime Error</span>
+                              {previewCompilerLabel && (
+                                <span className="font-mono opacity-80">
+                                  {previewCompilerLabel}
+                                </span>
+                              )}
+                            </div>
+                            <pre className="text-xs font-mono whitespace-pre-wrap break-words text-red-200 max-h-40 overflow-auto">
+                              {previewCodeError}
+                            </pre>
+                          </div>
+                        )}
+
+                        {previewCodeResults && previewCodeResults.length > 0 && (
+                          <div className="code-editor-dark p-2.5 rounded-xl bg-[#070E22] border border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {previewCodeResults.map((tc, idx) => (
                               <div
                                 key={tc.testCaseId}
@@ -1021,6 +1068,8 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                       disabled={safeStudentIndex === 0}
                       onClick={() => {
                         setPreviewCodeResults(null);
+                        setPreviewCodeError(null);
+                        setPreviewCompilerLabel(null);
                         setStudentQIndex((i) => Math.max(0, i - 1));
                       }}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 disabled:opacity-40 cursor-pointer"
@@ -1040,6 +1089,8 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                       }
                       onClick={() => {
                         setPreviewCodeResults(null);
+                        setPreviewCodeError(null);
+                        setPreviewCompilerLabel(null);
                         setStudentQIndex((i) =>
                           Math.min(normalizedQuestions.length - 1, i + 1)
                         );
@@ -1054,12 +1105,12 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
 
                 {/* Right Student Question Palette */}
                 <div className="lg:col-span-3 space-y-4">
-                  <div className="bg-[#0F1D3A] rounded-2xl border border-slate-800 p-4 space-y-3">
+                  <div className="bg-white dark:bg-[#0F1D3A] rounded-2xl border border-[#E4E1DA] dark:border-slate-800 p-4 space-y-3 shadow-xs dark:shadow-none">
                     <div className="flex items-center justify-between text-xs font-extrabold">
-                      <span className="text-slate-300 uppercase">
+                      <span className="text-slate-600 dark:text-slate-300 uppercase">
                         Question Palette
                       </span>
-                      <span className="font-mono text-sky-400">
+                      <span className="font-mono text-[#0E7490] dark:text-sky-400">
                         {normalizedQuestions.length} Total
                       </span>
                     </div>
@@ -1074,8 +1125,8 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                           }}
                           className={`h-10 rounded-xl font-mono text-xs font-extrabold cursor-pointer ${
                             idx === safeStudentIndex
-                              ? 'bg-blue-600 text-white ring-2 ring-white'
-                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                              ? 'bg-[#7C3AED] dark:bg-blue-600 text-white ring-2 ring-[#7C3AED]/30 dark:ring-white'
+                              : 'bg-[#F3F1EC] dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-[#E4E1DA] dark:hover:bg-slate-700'
                           }`}
                         >
                           {idx + 1}

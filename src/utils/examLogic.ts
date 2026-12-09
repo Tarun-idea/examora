@@ -325,7 +325,7 @@ function executeSandboxedCode(
           .join('\n')
           .trim();
 
-  // 1. JavaScript / TypeScript live sandbox execution
+  // 1. JavaScript / TypeScript guarded local sandbox evaluation
   if (language === 'javascript' || language === 'typescript') {
     const cleanJs =
       language === 'typescript'
@@ -333,6 +333,13 @@ function executeSandboxedCode(
             .replace(/:\s*(number|string|boolean|any)(\[\])?/g, '')
             .replace(/<[^>]+>/g, '')
         : code;
+    const forbiddenClientJsPattern =
+      /\b(?:window|document|globalThis|self|top|parent|frames|fetch|XMLHttpRequest|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|caches|cookie|location|navigator|history|alert|confirm|prompt|Function|eval|constructor|__proto__|prototype|process|require|import|child_process|fs|Buffer|setTimeout|setInterval)\b/;
+    if (forbiddenClientJsPattern.test(cleanJs)) {
+      throw new Error(
+        'Sandbox Security Restriction: Browser/system globals are not allowed in exam code.'
+      );
+    }
     const logs: string[] = [];
     const customConsole = {
       log: (...args: any[]) =>
@@ -345,6 +352,17 @@ function executeSandboxedCode(
     const fn = new Function(
       'input',
       'console',
+      'window',
+      'document',
+      'globalThis',
+      'self',
+      'fetch',
+      'XMLHttpRequest',
+      'localStorage',
+      'sessionStorage',
+      'location',
+      'navigator',
+      'Function',
       `"use strict";\nconst INPUT = input;\n${cleanJs}\n`
     );
     const ret = fn(rawInput, customConsole);

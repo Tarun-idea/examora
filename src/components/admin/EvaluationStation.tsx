@@ -12,12 +12,14 @@ import {
   Users,
   ArrowUpDown,
   Trash2,
+  Unlock,
 } from 'lucide-react';
 import {
   examStore,
   ExamAttempt,
   ALL_SECTIONS,
   normalizeSection,
+  evaluateStudentExamRetakeState,
 } from '../../services/examStore.ts';
 
 interface EvaluationStationProps {
@@ -483,8 +485,8 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
         </div>
 
         {/* Status & Outcome Filter Pills: All, Passed, Failed, Not Completed, Needs Review, Published */}
-        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-purple-500/20">
-          <span className="text-[11px] font-extrabold text-slate-300 uppercase tracking-wider mr-1">
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#E4E1DA] dark:border-purple-500/20">
+          <span className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 uppercase tracking-wider mr-1">
             Filter Status:
           </span>
 
@@ -493,8 +495,8 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
             onClick={() => setOutcomeFilter('ALL')}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
               outcomeFilter === 'ALL'
-                ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white border-purple-400 shadow-[0_0_16px_rgba(124,58,237,0.45)]'
-                : 'bg-[#141946] text-slate-200 border-purple-500/35 hover:bg-[#1C225C] hover:text-white'
+                ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white border-[#7C3AED] dark:border-purple-400 shadow-sm dark:shadow-[0_0_16px_rgba(124,58,237,0.45)]'
+                : 'bg-[#F3F1EC] dark:bg-[#141946] text-slate-700 dark:text-slate-200 border-[#E4E1DA] dark:border-purple-500/35 hover:bg-[#EAE6DE] dark:hover:bg-[#1C225C] hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             All ({baseMatchingAttempts.length + baseMatchingNotCompleted.length})
@@ -505,8 +507,8 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
             onClick={() => setOutcomeFilter('passed')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
               outcomeFilter === 'passed'
-                ? 'bg-emerald-600 text-white border-emerald-400 shadow-[0_0_16px_rgba(16,185,129,0.45)]'
-                : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30 hover:text-white'
+                ? 'bg-emerald-600 text-white border-emerald-600 dark:border-emerald-400 shadow-sm dark:shadow-[0_0_16px_rgba(16,185,129,0.45)]'
+                : 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/40 hover:bg-emerald-100 dark:hover:bg-emerald-500/30 dark:hover:text-white'
             }`}
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -518,8 +520,8 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
             onClick={() => setOutcomeFilter('failed')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
               outcomeFilter === 'failed'
-                ? 'bg-rose-600 text-white border-rose-400 shadow-[0_0_16px_rgba(244,63,94,0.45)]'
-                : 'bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30 hover:text-white'
+                ? 'bg-rose-600 text-white border-rose-600 dark:border-rose-400 shadow-sm dark:shadow-[0_0_16px_rgba(244,63,94,0.45)]'
+                : 'bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/40 hover:bg-rose-100 dark:hover:bg-rose-500/30 dark:hover:text-white'
             }`}
           >
             <XCircle className="w-3.5 h-3.5" />
@@ -531,8 +533,8 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
             onClick={() => setOutcomeFilter('not-completed')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
               outcomeFilter === 'not-completed'
-                ? 'bg-amber-600 text-white border-amber-400 shadow-[0_0_16px_rgba(245,158,11,0.45)]'
-                : 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30 hover:text-white'
+                ? 'bg-amber-600 text-white border-amber-600 dark:border-amber-400 shadow-sm dark:shadow-[0_0_16px_rgba(245,158,11,0.45)]'
+                : 'bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/40 hover:bg-amber-100 dark:hover:bg-amber-500/30 dark:hover:text-white'
             }`}
           >
             <Clock className="w-3.5 h-3.5" />
@@ -544,8 +546,8 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
             onClick={() => setOutcomeFilter('pending')}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
               outcomeFilter === 'pending'
-                ? 'bg-cyan-600 text-white border-cyan-400 shadow-[0_0_16px_rgba(8,145,178,0.45)]'
-                : 'bg-[#141946] text-cyan-300 border-cyan-500/35 hover:bg-[#1C225C] hover:text-white'
+                ? 'bg-[#0E7490] dark:bg-cyan-600 text-white border-[#0E7490] dark:border-cyan-400 shadow-sm dark:shadow-[0_0_16px_rgba(8,145,178,0.45)]'
+                : 'bg-[#F3F1EC] dark:bg-[#141946] text-[#0E7490] dark:text-cyan-300 border-cyan-200 dark:border-cyan-500/35 hover:bg-cyan-50 dark:hover:bg-[#1C225C] dark:hover:text-white'
             }`}
           >
             Needs Review ({pendingCount})
@@ -556,8 +558,8 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
             onClick={() => setOutcomeFilter('published')}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
               outcomeFilter === 'published'
-                ? 'bg-purple-600 text-white border-purple-400 shadow-[0_0_16px_rgba(147,51,234,0.45)]'
-                : 'bg-[#141946] text-purple-300 border-purple-500/35 hover:bg-[#1C225C] hover:text-white'
+                ? 'bg-[#7C3AED] dark:bg-purple-600 text-white border-[#7C3AED] dark:border-purple-400 shadow-sm dark:shadow-[0_0_16px_rgba(147,51,234,0.45)]'
+                : 'bg-[#F3F1EC] dark:bg-[#141946] text-[#7C3AED] dark:text-purple-300 border-violet-200 dark:border-purple-500/35 hover:bg-violet-50 dark:hover:bg-[#1C225C] dark:hover:text-white'
             }`}
           >
             Published ({publishedCount})
@@ -569,7 +571,7 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: STUDENT SUBMISSIONS & CANDIDATES */}
         <div className="lg:col-span-4 space-y-3">
-          <div className="text-xs font-extrabold text-slate-300 uppercase tracking-wider px-1">
+          <div className="text-xs font-extrabold text-slate-600 dark:text-slate-300 uppercase tracking-wider px-1">
             Matching Candidates ({filteredItems.length})
           </div>
 
@@ -724,46 +726,91 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                   </div>
                 </div>
 
-                {confirmDeleteAttemptId === activeAttempt.id ? (
-                  <div className="flex items-center gap-2 bg-red-50 border border-red-200 px-3 py-1.5 rounded-xl">
-                    <span className="text-[11px] font-bold text-red-700">
-                      Delete record?
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const studentName = activeAttempt.studentName;
-                        const ok = examStore.deleteAttempt(activeAttempt.id);
-                        setConfirmDeleteAttemptId(null);
-                        if (ok) {
-                          setSelectedItemId('');
-                          setSavedNotice(
-                            `Deleted evaluation & result record for ${studentName}.`
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {activeAttempt.status !== 'in-progress' && (() => {
+                    const retakeSummary = evaluateStudentExamRetakeState(
+                      state.attempts,
+                      state.retakeRequests || [],
+                      activeAttempt.studentId,
+                      activeAttempt.examId
+                    );
+                    if (retakeSummary.inProgressAttempt) {
+                      return null;
+                    }
+                    if (retakeSummary.approvedRequest) {
+                      return (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Retake Unlocked
+                        </span>
+                      );
+                    }
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = examStore.grantDirectRetake(
+                            activeAttempt.studentId,
+                            activeAttempt.examId,
+                            'Unlocked directly by Administrator from Evaluation Station.'
                           );
-                        }
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
-                    >
-                      Confirm Delete
-                    </button>
+                          if (res.ok) {
+                            setSavedNotice(
+                              `Unlocked one-time retake for ${activeAttempt.studentName} on "${activeAttempt.examTitle}". Previous attempt remains in history.`
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-500/15 hover:bg-purple-100 dark:hover:bg-purple-500/25 border border-purple-200 dark:border-purple-500/35 text-purple-700 dark:text-purple-300 text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        {retakeSummary.pendingRequest
+                          ? 'Approve Retake'
+                          : 'Unlock Retake'}
+                      </button>
+                    );
+                  })()}
+
+                  {confirmDeleteAttemptId === activeAttempt.id ? (
+                    <div className="flex items-center gap-2 bg-red-50 border border-red-200 px-3 py-1.5 rounded-xl">
+                      <span className="text-[11px] font-bold text-red-700">
+                        Delete record?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const studentName = activeAttempt.studentName;
+                          const ok = examStore.deleteAttempt(activeAttempt.id);
+                          setConfirmDeleteAttemptId(null);
+                          if (ok) {
+                            setSelectedItemId('');
+                            setSavedNotice(
+                              `Deleted evaluation & result record for ${studentName}.`
+                            );
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteAttemptId(null)}
+                        className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-bold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteAttemptId(null)}
-                      className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-bold cursor-pointer"
+                      onClick={() => setConfirmDeleteAttemptId(activeAttempt.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Cancel
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Attempt
                     </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteAttemptId(activeAttempt.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete Attempt
-                  </button>
-                )}
+                  )}
+                </div>
               </div>
             </div>
 
@@ -958,7 +1005,7 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
 
                     {q.type === 'programming' && (
                       <div className="space-y-2 pt-1">
-                        <pre className="p-3.5 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs overflow-x-auto">
+                        <pre className="code-editor-dark p-3.5 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs overflow-x-auto">
                           {ans?.codeText || '// No code submitted'}
                         </pre>
                         {ans?.testCaseResults && (

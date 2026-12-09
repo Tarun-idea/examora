@@ -15,7 +15,7 @@ import {
   Lock,
   Ban,
 } from 'lucide-react';
-import { examStore, ViolationEvent } from '../../services/examStore.ts';
+import { examStore, ExamAttempt, ViolationEvent } from '../../services/examStore.ts';
 import {
   calculateRemainingSeconds,
   formatCountdownTimer,
@@ -26,6 +26,7 @@ import {
   getLanguageDisplayLabel,
 } from '../../utils/examLogic.ts';
 import { formatQuestionPromptForDisplay } from '../../utils/questionPaperParser.ts';
+import { ThemeModeToggle } from '../common/ThemeModeToggle.tsx';
 
 interface ExamEnvironmentProps {
   examId: string;
@@ -34,15 +35,66 @@ interface ExamEnvironmentProps {
   onViewResults: (attemptId: string) => void;
 }
 
-export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
+export const ExamEnvironment: React.FC<ExamEnvironmentProps> = (props) => {
+  const [initialAttempt] = useState<ExamAttempt | null>(() =>
+    examStore.startOrResumeAttempt(props.examId, props.studentId, true)
+  );
+  const exam = examStore
+    .getState()
+    .exams.find((e) => e.id === props.examId);
+
+  if (!initialAttempt) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F7] dark:bg-[#080B24] text-slate-900 dark:text-white flex items-center justify-center p-6 transition-colors duration-200">
+        <div className="max-w-md w-full bg-white dark:bg-[#101432] rounded-2xl border border-[#E4E1DA] dark:border-purple-500/25 p-8 space-y-5 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 dark:border-amber-500/30 flex items-center justify-center text-amber-700 dark:text-amber-300 shrink-0">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-base font-extrabold text-slate-900 dark:text-white">
+                Retake Approval Required
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {exam?.title || 'This examination'} is locked after your previous attempt.
+              </p>
+            </div>
+          </div>
+
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            Completed and proctoring-terminated examinations cannot be restarted automatically.
+            Return to your dashboard to submit a retake request with your reason, or wait for an
+            Administrator to approve a retake for your account.
+          </p>
+
+          <div className="flex items-center justify-end pt-2">
+            <button
+              type="button"
+              onClick={props.onExit}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              Return to Dashboard
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return <ActiveExamSession {...props} initialAttempt={initialAttempt} />;
+};
+
+interface ActiveExamSessionProps extends ExamEnvironmentProps {
+  initialAttempt: ExamAttempt;
+}
+
+const ActiveExamSession: React.FC<ActiveExamSessionProps> = ({
   examId,
-  studentId,
   onExit,
   onViewResults,
+  initialAttempt,
 }) => {
-  const [attempt, setAttempt] = useState(() =>
-    examStore.startOrResumeAttempt(examId, studentId, true)
-  );
+  const [attempt, setAttempt] = useState<ExamAttempt>(initialAttempt);
   const state = examStore.getState();
   const exam = state.exams.find((e) => e.id === examId);
   const MAX_ALLOWED_VIOLATIONS = Math.max(
@@ -96,14 +148,13 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
     )
   );
 
-  // Subscribe to store updates & ensure attempt is synced after mount
+  // Subscribe to store updates for the active attempt
   useEffect(() => {
-    const synced = examStore.startOrResumeAttempt(examId, studentId, true);
-    setAttempt({ ...synced });
+    const activeAttemptId = initialAttempt.id;
     const unsub = examStore.subscribe(() => {
       const updated = examStore
         .getState()
-        .attempts.find((a) => a.id === synced.id);
+        .attempts.find((a) => a.id === activeAttemptId);
       if (updated) {
         setAttempt({ ...updated });
       }
@@ -115,7 +166,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
         autoSubmitTimerRef.current = null;
       }
     };
-  }, [examId, studentId]);
+  }, [initialAttempt.id]);
 
   const engageFullscreenAndKeyboardLock = useCallback(() => {
     try {
@@ -184,30 +235,39 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
     onExit();
   }, [flushCodeDraft, releaseFullscreenAndKeyboardLock, onExit]);
 
-  const handleFinalSubmit = useCallback(async () => {
-    if (isSubmittingRef.current) return;
-    isSubmittingRef.current = true;
-    setIsSubmitting(true);
-    flushCodeDraft();
-    if (autoSubmitTimerRef.current) {
-      clearTimeout(autoSubmitTimerRef.current);
-      autoSubmitTimerRef.current = null;
-    }
-    releaseFullscreenAndKeyboardLock();
-    try {
-      const submitted = await examStore.submitAttemptAndSync(attempt.id);
-      if (submitted) {
-        onViewResults(submitted.id);
-      } else {
-        onExit();
+  const handleFinalSubmit = useCallback(
+    async (terminationOptions?: {
+      terminatedByProctoring?: boolean;
+      terminationReason?: string;
+    }) => {
+      if (isSubmittingRef.current) return;
+      isSubmittingRef.current = true;
+      setIsSubmitting(true);
+      flushCodeDraft();
+      if (autoSubmitTimerRef.current) {
+        clearTimeout(autoSubmitTimerRef.current);
+        autoSubmitTimerRef.current = null;
       }
-    } catch {
-      onExit();
-    } finally {
-      isSubmittingRef.current = false;
-      setIsSubmitting(false);
-    }
-  }, [attempt.id, flushCodeDraft, onViewResults, onExit, releaseFullscreenAndKeyboardLock]);
+      releaseFullscreenAndKeyboardLock();
+      try {
+        const submitted = await examStore.submitAttemptAndSync(
+          attempt.id,
+          terminationOptions
+        );
+        if (submitted) {
+          onViewResults(submitted.id);
+        } else {
+          onExit();
+        }
+      } catch {
+        onExit();
+      } finally {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+      }
+    },
+    [attempt.id, flushCodeDraft, onViewResults, onExit, releaseFullscreenAndKeyboardLock]
+  );
 
   // Trigger a strict violation record + modal + 3-strike check
   const triggerStrictViolation = useCallback(
@@ -251,7 +311,10 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
         }
         autoSubmitTimerRef.current = setTimeout(() => {
           autoSubmitTimerRef.current = null;
-          handleFinalSubmit();
+          void handleFinalSubmit({
+            terminatedByProctoring: true,
+            terminationReason: `Automatically terminated after reaching ${nextCount}/${MAX_ALLOWED_VIOLATIONS} proctoring violations (${type}).`,
+          });
         }, 2500);
       }
     },
@@ -688,12 +751,12 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
       onCopy={(e) => e.preventDefault()}
       onCut={(e) => e.preventDefault()}
       onPaste={(e) => e.preventDefault()}
-      className="min-h-screen bg-[#0B1426] text-white flex flex-col select-none"
+      className="min-h-screen bg-[#FAF9F7] dark:bg-[#0B1426] text-slate-900 dark:text-white flex flex-col select-none transition-colors duration-200"
     >
       {/* Top Proctored Lockdown Header */}
-      <header className="min-h-18 bg-[#080B24]/95 border-b border-purple-500/30 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-4">
+      <header className="min-h-18 bg-white/95 dark:bg-[#080B24]/95 border-b border-[#E4E1DA] dark:border-purple-500/30 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-4 transition-colors duration-200">
         <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2.5 pr-3 border-r border-purple-500/25">
+          <div className="flex items-center gap-2.5 pr-3 border-r border-[#E4E1DA] dark:border-purple-500/25">
             <img
               src={state.settings.collegeLogoUrl || '/assets/panimalar-crest.png'}
               alt="Panimalar Crest"
@@ -706,27 +769,27 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
               className="w-10 h-10 object-contain shrink-0"
             />
             <div className="hidden sm:block leading-tight">
-              <div className="text-sm font-extrabold text-white tracking-tight">
+              <div className="text-sm font-extrabold text-slate-900 dark:text-white tracking-tight">
                 Exam
-                <span className="bg-gradient-to-r from-purple-400 to-cyan-400 bg-clip-text text-transparent">
+                <span className="bg-gradient-to-r from-violet-600 to-cyan-600 dark:from-purple-400 dark:to-cyan-400 bg-clip-text text-transparent">
                   Flow
                 </span>
               </div>
-              <div className="text-[10px] font-bold text-cyan-300">
+              <div className="text-[10px] font-bold text-cyan-700 dark:text-cyan-300">
                 Dept. of AI &amp; Data Science
               </div>
             </div>
           </div>
 
-          <div className="px-3 py-1 rounded-lg bg-red-600/20 border border-red-400/40 text-red-300 text-xs font-mono font-bold flex items-center gap-1.5">
+          <div className="px-3 py-1 rounded-lg bg-red-50 dark:bg-red-600/20 border border-red-200 dark:border-red-400/40 text-red-700 dark:text-red-300 text-xs font-mono font-bold flex items-center gap-1.5">
             <Lock className="w-3.5 h-3.5" />
             STRICT LOCKDOWN ACTIVE
           </div>
           <div>
-            <h1 className="text-sm sm:text-base font-extrabold text-white leading-none">
+            <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-none">
               {exam?.title || attempt.examTitle}
             </h1>
-            <p className="text-[11px] text-slate-400 mt-1">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
               Candidate: {attempt.studentName} ({attempt.studentRegId}) ·
               Autosaved: {lastAutosavedAt}
             </p>
@@ -734,12 +797,12 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
         </div>
 
         {/* Center Server-Controlled Countdown Timer & Violations Counter */}
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3.5">
           <div
             className={`hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-mono font-extrabold ${
               attempt.violationCount > 0
-                ? 'bg-red-500/20 border-red-500/50 text-red-300'
-                : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                ? 'bg-red-50 dark:bg-red-500/20 border-red-200 dark:border-red-500/50 text-red-700 dark:text-red-300'
+                : 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
             }`}
           >
             <ShieldAlert className="w-4 h-4" />
@@ -751,18 +814,20 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
           <div
             className={`px-4 py-2 rounded-xl border flex items-center gap-2.5 font-mono text-lg font-extrabold tabular-nums ${
               remainingSeconds < 300
-                ? 'bg-red-500/20 border-red-500 text-red-300'
-                : 'bg-slate-900 border-slate-700 text-sky-300'
+                ? 'bg-red-50 dark:bg-red-500/20 border-red-300 dark:border-red-500 text-red-700 dark:text-red-300'
+                : 'bg-[#F3F1EC] dark:bg-slate-900 border-[#E4E1DA] dark:border-slate-700 text-violet-700 dark:text-sky-300'
             }`}
           >
             <Clock className="w-5 h-5" />
             <span>{formatCountdownTimer(remainingSeconds)}</span>
           </div>
 
+          <ThemeModeToggle />
+
           <button
             type="button"
             onClick={engageFullscreenAndKeyboardLock}
-            className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
+            className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#F3F1EC] hover:bg-[#E7E4DC] dark:bg-slate-800 dark:hover:bg-slate-700 border border-[#E4E1DA] dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
           >
             <Maximize2 className="w-3.5 h-3.5" />
             Lock Fullscreen
@@ -771,7 +836,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
           <button
             type="button"
             onClick={handleSaveAndExit}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F3F1EC] hover:bg-[#E7E4DC] dark:bg-slate-800 dark:hover:bg-slate-700 border border-[#E4E1DA] dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
             title="Save your progress and return to the dashboard"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
@@ -809,7 +874,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
       {/* Main Split Interface: Left Question & Editor, Right Question Navigation Palette */}
       <div className="flex-1 max-w-[1520px] w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Question Workspace */}
-        <div className="lg:col-span-9 bg-white text-slate-900 rounded-3xl p-6 sm:p-8 shadow-xl flex flex-col justify-between">
+        <div className="lg:col-span-9 bg-white text-slate-900 rounded-3xl border border-[#E4E1DA] dark:border-purple-500/25 p-6 sm:p-8 shadow-sm dark:shadow-xl flex flex-col justify-between">
           {currentQuestion ? (
             <div className="space-y-6">
               {/* Question Header */}
@@ -1007,8 +1072,8 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                       </div>
                     )}
 
-                  {/* Code Editor Toolbar */}
-                  <div className="rounded-2xl overflow-hidden border border-slate-800 bg-[#070E22]">
+                  {/* Code Editor Toolbar (permanently dark for syntax contrast) */}
+                  <div className="code-editor-dark rounded-2xl overflow-hidden border border-slate-800 bg-[#070E22]">
                     <div className="px-4 py-2.5 bg-[#0F1B38] border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2">
                         <Code2 className="w-4 h-4 text-sky-400" />
@@ -1108,7 +1173,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                           flushCodeDraft();
                         }, 250);
                       }}
-                      className="w-full p-4 bg-[#070E22] text-emerald-400 font-mono text-xs sm:text-sm focus:outline-none leading-relaxed select-text"
+                      className="code-editor-input w-full p-4 bg-[#070E22] text-emerald-400 font-mono text-xs sm:text-sm focus:outline-none leading-relaxed select-text"
                     />
 
                     {/* Optional Custom Stdin Runner Drawer */}
@@ -1134,7 +1199,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                           value={customStdin}
                           onChange={(e) => setCustomStdin(e.target.value)}
                           placeholder="Enter test input exactly as your program reads from stdin (e.g. 10 20)..."
-                          className="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-sky-400 select-text"
+                          className="code-editor-input w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-sky-400 select-text"
                         />
                       </div>
                     )}
@@ -1142,7 +1207,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
 
                   {/* Active Compilation Indicator */}
                   {isCompilingCode && (
-                    <div className="p-4 rounded-2xl bg-slate-900 border border-sky-500/40 text-sky-200 text-xs font-mono flex items-center gap-3">
+                    <div className="code-editor-dark p-4 rounded-2xl bg-slate-900 border border-sky-500/40 text-sky-200 text-xs font-mono flex items-center gap-3">
                       <span className="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse shrink-0" />
                       <span>Compiling &amp; executing code on server...</span>
                     </div>
@@ -1150,7 +1215,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
 
                   {/* Compiler / Runtime Error Console */}
                   {!isCompilingCode && codeError && (
-                    <div className="p-4 rounded-2xl bg-red-950/90 border border-red-500/50 text-red-100 space-y-2">
+                    <div className="code-editor-dark p-4 rounded-2xl bg-red-950/90 border border-red-500/50 text-red-100 space-y-2">
                       <div className="flex items-center justify-between text-xs font-bold text-red-300">
                         <span>Compilation / Runtime Error</span>
                         {compilerLabel && (
@@ -1167,7 +1232,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
 
                   {/* Custom Input Execution Console */}
                   {!isCompilingCode && customRunOutput && (
-                    <div className="p-4 rounded-2xl bg-slate-900 text-white border border-slate-700 space-y-3">
+                    <div className="code-editor-dark p-4 rounded-2xl bg-slate-900 text-white border border-slate-700 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-bold text-sky-300">
                           Custom Input Output ({customRunOutput.compilerLabel})
@@ -1211,7 +1276,7 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
 
                   {/* Test Case Execution Output Panel */}
                   {!isCompilingCode && (codeResults || currentAnswer?.testCaseResults) && (
-                    <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-3">
+                    <div className="code-editor-dark p-4 rounded-2xl bg-slate-900 text-white space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-bold text-sky-300">
                           Compiler Test Case Results
@@ -1351,12 +1416,12 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
 
         {/* Right Question Navigation Palette & Strict Proctoring Rules */}
         <div className="lg:col-span-3 space-y-5">
-          <div className="bg-[#0F1D3A] rounded-3xl border border-slate-800 p-5 space-y-4">
+          <div className="bg-white dark:bg-[#0F1D3A] rounded-3xl border border-[#E4E1DA] dark:border-slate-800 p-5 space-y-4 shadow-sm dark:shadow-none">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                 Question Palette
               </span>
-              <span className="text-xs font-mono text-sky-400 font-bold">
+              <span className="text-xs font-mono text-violet-700 dark:text-sky-400 font-bold">
                 {answeredCount} / {orderedQuestions.length} Answered
               </span>
             </div>
@@ -1377,12 +1442,12 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                     }}
                     className={`h-11 rounded-xl font-mono text-xs font-extrabold transition-all cursor-pointer ${
                       active
-                        ? 'bg-blue-600 text-white ring-2 ring-white'
+                        ? 'bg-violet-600 dark:bg-blue-600 text-white ring-2 ring-violet-300 dark:ring-white'
                         : review
                         ? 'bg-amber-500 text-slate-950'
                         : answered
                         ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        : 'bg-[#F3F1EC] dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-[#E7E4DC] dark:hover:bg-slate-700'
                     }`}
                   >
                     {idx + 1}
@@ -1391,9 +1456,9 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
               })}
             </div>
 
-            <div className="pt-3 border-t border-slate-800 grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+            <div className="pt-3 border-t border-[#E4E1DA] dark:border-slate-800 grid grid-cols-2 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
               <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded bg-blue-600 inline-block" />
+                <span className="w-3 h-3 rounded bg-violet-600 dark:bg-blue-600 inline-block" />
                 Current
               </div>
               <div className="flex items-center gap-2">
@@ -1405,68 +1470,68 @@ export const ExamEnvironment: React.FC<ExamEnvironmentProps> = ({
                 For Review
               </div>
               <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded bg-slate-800 inline-block" />
+                <span className="w-3 h-3 rounded bg-[#E4E1DA] dark:bg-slate-800 inline-block" />
                 Unanswered
               </div>
             </div>
           </div>
 
           {/* Strict Proctoring Rules & Key Lock Status Card */}
-          <div className="bg-[#0F1D3A] rounded-3xl border border-slate-800 p-5 space-y-3.5">
-            <div className="flex items-center justify-between text-xs font-extrabold text-white">
+          <div className="bg-white dark:bg-[#0F1D3A] rounded-3xl border border-[#E4E1DA] dark:border-slate-800 p-5 space-y-3.5 shadow-sm dark:shadow-none">
+            <div className="flex items-center justify-between text-xs font-extrabold text-slate-900 dark:text-white">
               <span>Strict Proctoring Rules</span>
-              <ShieldAlert className="w-4 h-4 text-red-400" />
+              <ShieldAlert className="w-4 h-4 text-red-600 dark:text-red-400" />
             </div>
 
-            <div className="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 text-xs space-y-1.5">
+            <div className="p-3 rounded-2xl bg-[#FAF9F7] dark:bg-slate-900/90 border border-[#E4E1DA] dark:border-slate-800 text-xs space-y-1.5">
               <div className="flex justify-between">
-                <span className="text-slate-400">Logged Violations:</span>
+                <span className="text-slate-500 dark:text-slate-400">Logged Violations:</span>
                 <span
                   className={`font-mono font-extrabold ${
                     attempt.violationCount > 0
-                      ? 'text-red-400'
-                      : 'text-emerald-400'
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
                   }`}
                 >
                   {attempt.violationCount} / {MAX_ALLOWED_VIOLATIONS} Max
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Key Escape Lock:</span>
-                <span className="font-mono text-emerald-400 font-bold">
+                <span className="text-slate-500 dark:text-slate-400">Key Escape Lock:</span>
+                <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">
                   ENFORCED
                 </span>
               </div>
             </div>
 
-            <ul className="space-y-2 text-[11px] text-slate-300">
+            <ul className="space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
               <li className="flex items-start gap-2">
-                <Ban className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                <Ban className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-white">No Tab Shift:</strong> Switching tabs or minimizing window logs an immediate violation.
+                  <strong className="text-slate-900 dark:text-white">No Tab Shift:</strong> Switching tabs or minimizing window logs an immediate violation.
                 </span>
               </li>
               <li className="flex items-start gap-2">
-                <Ban className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                <Ban className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-white">Escape Keys Disobeyed:</strong>{' '}
-                  <code className="font-mono text-sky-300">Esc</code>,{' '}
-                  <code className="font-mono text-sky-300">F1–F12</code>,{' '}
-                  <code className="font-mono text-sky-300">Alt+Tab</code>,{' '}
-                  <code className="font-mono text-sky-300">Ctrl+Tab</code>, and{' '}
-                  <code className="font-mono text-sky-300">Win/Meta</code> are blocked.
+                  <strong className="text-slate-900 dark:text-white">Escape Keys Disobeyed:</strong>{' '}
+                  <code className="font-mono text-violet-700 dark:text-sky-300">Esc</code>,{' '}
+                  <code className="font-mono text-violet-700 dark:text-sky-300">F1–F12</code>,{' '}
+                  <code className="font-mono text-violet-700 dark:text-sky-300">Alt+Tab</code>,{' '}
+                  <code className="font-mono text-violet-700 dark:text-sky-300">Ctrl+Tab</code>, and{' '}
+                  <code className="font-mono text-violet-700 dark:text-sky-300">Win/Meta</code> are blocked.
                 </span>
               </li>
               <li className="flex items-start gap-2">
-                <Ban className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                <Ban className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-white">Clipboard Locked:</strong> Copy, Cut, Paste, and Right-Click are disabled.
+                  <strong className="text-slate-900 dark:text-white">Clipboard Locked:</strong> Copy, Cut, Paste, and Right-Click are disabled.
                 </span>
               </li>
               <li className="flex items-start gap-2">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-amber-300">{MAX_ALLOWED_VIOLATIONS}-Strike Auto-Submit:</strong> Reaching {MAX_ALLOWED_VIOLATIONS} violations terminates the exam automatically.
+                  <strong className="text-amber-700 dark:text-amber-300">{MAX_ALLOWED_VIOLATIONS}-Strike Auto-Submit:</strong> Reaching {MAX_ALLOWED_VIOLATIONS} violations terminates the exam automatically.
                 </span>
               </li>
             </ul>

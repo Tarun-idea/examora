@@ -16,8 +16,20 @@ import {
   Lock,
   KeyRound,
   AlertCircle,
+  CloudDownload,
+  CloudUpload,
+  Download,
+  RefreshCw,
+  Database,
+  SunMoon,
 } from 'lucide-react';
-import { examStore } from '../../services/examStore.ts';
+import {
+  examStore,
+  summarizePlatformDataCounts,
+  formatPlatformCountsSummary,
+} from '../../services/examStore.ts';
+import { preloadFirebaseModule } from '../../services/firebaseLoader.ts';
+import { ThemePreferenceSelector } from '../common/ThemeModeToggle.tsx';
 
 export const AdminSettingsPage: React.FC = () => {
   const state = examStore.getState();
@@ -50,14 +62,104 @@ export const AdminSettingsPage: React.FC = () => {
     state.settings.collegeLogoUrl || ''
   );
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
+  const [cloudSync, setCloudSync] = useState(() => examStore.getCloudSyncStatus());
+  const [cloudBanner, setCloudBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    canSwitchAccount?: boolean;
+  } | null>(null);
+  const backupImportRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    preloadFirebaseModule();
     const unsub = examStore.subscribe(() => {
       const latestLogo = examStore.getState().settings.collegeLogoUrl || '';
       setCollegeLogoUrl((prev) => (prev !== latestLogo ? latestLogo : prev));
+      setCloudSync(examStore.getCloudSyncStatus());
     });
     return unsub;
   }, []);
+
+  const currentCounts = summarizePlatformDataCounts(state);
+
+  const handleRestoreFromFirestore = async (forceAccountPicker = false) => {
+    setCloudBanner(null);
+    const res = await examStore.restoreFromFirestoreCloud(forceAccountPicker);
+    if (res.ok) {
+      setCloudBanner({
+        type: 'success',
+        text: res.message || 'Restored data from Firestore Cloud.',
+      });
+    } else {
+      setCloudBanner({
+        type: 'error',
+        text: res.error || 'Could not restore data from Firestore Cloud.',
+        canSwitchAccount: res.status === 'permission-denied',
+      });
+    }
+  };
+
+  const handleBackupToFirestore = async (forceAccountPicker = false) => {
+    setCloudBanner(null);
+    const res = await examStore.backupToFirestoreCloud(forceAccountPicker);
+    if (res.ok) {
+      setCloudBanner({
+        type: 'success',
+        text: res.message || 'Saved snapshot to Firestore Cloud.',
+      });
+    } else {
+      setCloudBanner({
+        type: 'error',
+        text: res.error || 'Could not save backup to Firestore Cloud.',
+        canSwitchAccount: Boolean(res.error?.includes('tarunkumarv2008@gmail.com')),
+      });
+    }
+  };
+
+  const handleDownloadJsonBackup = () => {
+    const json = examStore.exportFullBackupJson();
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `examflow-backup-${dateStamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setCloudBanner({
+      type: 'success',
+      text: `Downloaded full JSON backup (${formatPlatformCountsSummary(currentCounts)}).`,
+    });
+  };
+
+  const handleImportJsonBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setCloudBanner(null);
+    try {
+      const text = await file.text();
+      const res = await examStore.importFullBackupJson(text);
+      if (res.ok) {
+        setCloudBanner({
+          type: 'success',
+          text: res.message || 'Backup restored from JSON file.',
+        });
+      } else {
+        setCloudBanner({
+          type: 'error',
+          text: res.error || 'Invalid JSON backup file.',
+        });
+      }
+    } catch {
+      setCloudBanner({
+        type: 'error',
+        text: 'Could not read the selected backup file.',
+      });
+    }
+  };
 
   // Change Password state inside Admin Settings
   const [currentPassword, setCurrentPassword] = useState<string>('');
@@ -166,6 +268,158 @@ export const AdminSettingsPage: React.FC = () => {
           </button>
         </div>
       )}
+
+      {/* Interface Appearance (Light & Dark Mode) Card */}
+      <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs space-y-5">
+        <div className="pb-4 border-b border-slate-100">
+          <div className="flex items-center gap-2">
+            <SunMoon className="w-5 h-5 text-violet-600 dark:text-purple-400" />
+            <h2 className="text-base font-extrabold text-slate-900">
+              Interface Appearance (Light &amp; Dark Mode)
+            </h2>
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Choose whether ExamFlow matches your device setting automatically or stays in Crisp Ivory Light or Amethyst Midnight Dark mode. Code editors remain dark during live exams for syntax contrast.
+          </p>
+        </div>
+
+        <ThemePreferenceSelector />
+      </div>
+
+      {/* Cloud Backup & Data Restore Card (Firestore + JSON) */}
+      <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs space-y-5">
+        <div className="pb-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Database className="w-5 h-5 text-blue-600" />
+              <h2 className="text-base font-extrabold text-slate-900">
+                Cloud Backup &amp; Data Restore (Firestore + JSON)
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Restore your previous students, subjects, exams, questions, attempts, and certificates
+              from Firestore Cloud Backup (sign in with{' '}
+              <span className="font-semibold text-slate-700">tarunkumarv2008@gmail.com</span>) or
+              keep an offline JSON backup copy.
+            </p>
+          </div>
+          <div className="text-xs font-semibold text-slate-600 shrink-0">
+            Active Data: <span className="text-slate-900 font-bold">{formatPlatformCountsSummary(currentCounts)}</span>
+          </div>
+        </div>
+
+        {(cloudBanner || cloudSync.error || cloudSync.message) && (
+          <div
+            className={`p-3.5 rounded-2xl border text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
+              cloudBanner?.type === 'error' || (!cloudBanner && cloudSync.error)
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {cloudBanner?.type === 'error' || (!cloudBanner && cloudSync.error) ? (
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              )}
+              <span>
+                {cloudBanner?.text || cloudSync.error || cloudSync.message}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              {cloudBanner?.canSwitchAccount && (
+                <button
+                  type="button"
+                  onClick={() => void handleRestoreFromFirestore(true)}
+                  className="text-xs font-bold underline cursor-pointer"
+                >
+                  Switch Google Account
+                </button>
+              )}
+              {cloudBanner && (
+                <button
+                  type="button"
+                  onClick={() => setCloudBanner(null)}
+                  className="text-xs font-bold underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-2xl border border-slate-200 bg-slate-50/70">
+          <div className="space-y-1 text-xs">
+            <div className="font-bold text-slate-900">
+              {cloudSync.connected && cloudSync.email
+                ? `Connected to Firestore Cloud as ${cloudSync.email}`
+                : 'Google Cloud Sync Not Connected Yet'}
+            </div>
+            <p className="text-[11px] text-slate-500">
+              {cloudSync.lastCloudSyncedAt
+                ? `Last cloud snapshot timestamp: ${new Date(cloudSync.lastCloudSyncedAt).toLocaleString()}`
+                : 'Once connected, every Admin update automatically mirrors to Firestore so data survives container restarts and redeployments.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={cloudSync.isRestoring}
+              onClick={() => void handleRestoreFromFirestore(false)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
+            >
+              {cloudSync.isRestoring ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CloudDownload className="w-3.5 h-3.5" />
+              )}
+              {cloudSync.isRestoring ? 'Restoring...' : 'Restore Last Data from Firestore'}
+            </button>
+
+            <button
+              type="button"
+              disabled={cloudSync.isBackingUp}
+              onClick={() => void handleBackupToFirestore(false)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
+            >
+              {cloudSync.isBackingUp ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CloudUpload className="w-3.5 h-3.5" />
+              )}
+              {cloudSync.isBackingUp ? 'Backing Up...' : 'Backup Now to Firestore'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadJsonBackup}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export JSON Backup
+            </button>
+
+            <input
+              ref={backupImportRef}
+              type="file"
+              accept=".json,application/json"
+              aria-label="Import ExamFlow JSON Backup"
+              onChange={handleImportJsonBackup}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => backupImportRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Import JSON Backup
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* Official College / University Logo Card */}
       <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs space-y-5">

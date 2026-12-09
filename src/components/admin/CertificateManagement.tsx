@@ -513,12 +513,12 @@ export const CertificateManagement: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <Award className="w-6 h-6 text-purple-400" />
-            <h1 className="text-2xl font-extrabold text-white">
+            <Award className="w-6 h-6 text-[#7C3AED] dark:text-purple-400" />
+            <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
               Certificate Details &amp; Official QR Template Studio
             </h1>
           </div>
-          <p className="text-xs sm:text-sm text-slate-300 mt-1">
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
             Configure and preview the official Panimalar Engineering College
             certificate with embedded scannable student verification QR code.
           </p>
@@ -528,15 +528,15 @@ export const CertificateManagement: React.FC = () => {
           <button
             type="button"
             onClick={() => setShowQrDetailsModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#131742] hover:bg-[#1B2158] border border-cyan-400/45 text-cyan-200 text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1B2158] border border-cyan-200 dark:border-cyan-400/45 text-[#0E7490] dark:text-cyan-200 text-xs font-bold cursor-pointer shadow-xs dark:shadow-none"
           >
-            <QrCode className="w-4 h-4 text-cyan-400" />
+            <QrCode className="w-4 h-4 text-[#0E7490] dark:text-cyan-400" />
             Inspect QR Verification Data
           </button>
           <button
             type="button"
             onClick={() => setShowEditModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:from-[#8B5CF6] hover:to-[#6366F1] text-white text-xs font-bold shadow-[0_0_20px_rgba(124,58,237,0.45)] cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:from-[#8B5CF6] hover:to-[#6366F1] text-white text-xs font-bold shadow-sm dark:shadow-[0_0_20px_rgba(124,58,237,0.45)] cursor-pointer"
           >
             <Edit3 className="w-4 h-4" />
             Customize Certificate Modal
@@ -544,7 +544,7 @@ export const CertificateManagement: React.FC = () => {
           <button
             type="button"
             onClick={handleResetDefaults}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#131742] hover:bg-[#1B2158] border border-purple-500/35 text-slate-200 text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1B2158] border border-[#E4E1DA] dark:border-purple-500/35 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer shadow-xs dark:shadow-none"
           >
             <RotateCcw className="w-4 h-4" />
             Reset Default Template
@@ -553,21 +553,21 @@ export const CertificateManagement: React.FC = () => {
       </div>
 
       {/* Automatic Pass Attachment Guarantee Banner */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#0B282A] via-[#0F1E3A] to-[#12153A] border border-emerald-500/45 flex items-center gap-3.5 text-xs shadow-lg">
-        <div className="w-10 h-10 rounded-xl bg-emerald-500/25 border border-emerald-400/50 text-emerald-300 flex items-center justify-center shrink-0">
+      <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-50 via-[#FAF9F7] to-violet-50/70 dark:from-[#0B282A] dark:via-[#0F1E3A] dark:to-[#12153A] border border-emerald-200 dark:border-emerald-500/45 flex items-center gap-3.5 text-xs shadow-xs dark:shadow-lg">
+        <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-400/50 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
           <Sparkles className="w-5 h-5" />
         </div>
         <div>
-          <div className="font-extrabold text-white text-xs sm:text-sm">
+          <div className="font-extrabold text-slate-900 dark:text-white text-xs sm:text-sm">
             Scannable Student Verification QR Code &amp; Automatic Result Attachment Enabled
           </div>
-          <div className="text-[11px] sm:text-xs text-slate-200 mt-0.5 leading-relaxed">
+          <div className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-200 mt-0.5 leading-relaxed">
             Every passed student&apos;s certificate includes the top-left{' '}
-            <strong className="text-emerald-300 font-bold">
+            <strong className="text-emerald-700 dark:text-emerald-300 font-bold">
               Panimalar Engineering College Banner
             </strong>
             , 3-column official signatories, and a{' '}
-            <strong className="text-cyan-300 font-bold">
+            <strong className="text-[#0E7490] dark:text-cyan-300 font-bold">
               scannable QR code
             </strong>{' '}
             encoding Student Name, Registration ID, Section (A–L), Examination,
@@ -577,9 +577,9 @@ export const CertificateManagement: React.FC = () => {
       </div>
 
       {bannerMessage && (
-        <div className="p-3.5 rounded-2xl bg-purple-500/20 border border-purple-400/45 text-purple-100 text-xs font-semibold flex items-center justify-between">
+        <div className="p-3.5 rounded-2xl bg-violet-50 dark:bg-purple-500/20 border border-violet-200 dark:border-purple-400/45 text-violet-900 dark:text-purple-100 text-xs font-semibold flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-cyan-300 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#0E7490] dark:text-cyan-300 shrink-0" />
             <span>{bannerMessage}</span>
           </div>
           <button
@@ -820,14 +820,14 @@ export const CertificateManagement: React.FC = () => {
 
         {/* Right Column: Live Certificate Preview (Exact Match to Client Reference Layout) */}
         <div className="lg:col-span-7 space-y-4">
-          <div className="bg-[#0E1132] rounded-2xl border border-purple-500/30 p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <div className="bg-white dark:bg-[#0E1132] rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs dark:shadow-lg">
             <div className="flex items-center gap-2.5">
-              <FileCheck2 className="w-5 h-5 text-cyan-400" />
+              <FileCheck2 className="w-5 h-5 text-[#0E7490] dark:text-cyan-400" />
               <div>
-                <div className="text-xs font-extrabold text-white">
+                <div className="text-xs font-extrabold text-slate-900 dark:text-white">
                   Live Official Certificate Preview (With Dynamic Student QR Code)
                 </div>
-                <div className="text-[11px] text-slate-300">
+                <div className="text-[11px] text-slate-500 dark:text-slate-300">
                   Top-left Panimalar banner, 3 signatories, bottom Merit Seal,
                   and scannable verification QR code.
                 </div>
@@ -844,13 +844,13 @@ export const CertificateManagement: React.FC = () => {
                     ''
                   }
                   onChange={(e) => setSelectedPreviewCertId(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-[#141946] border border-purple-500/40 text-xs font-bold text-white focus:outline-none cursor-pointer"
+                  className="px-3 py-2 rounded-xl bg-[#FAF9F7] dark:bg-[#141946] border border-[#E4E1DA] dark:border-purple-500/40 text-xs font-bold text-slate-900 dark:text-white focus:outline-none cursor-pointer"
                 >
                   {passedCertificatesWithSection.map(({ cert, section }) => (
                     <option
                       key={cert.id}
                       value={cert.id}
-                      className="bg-[#0E1132] text-white"
+                      className="bg-white dark:bg-[#0E1132] text-slate-900 dark:text-white"
                     >
                       {cert.studentName} ({cert.studentRegId} • {section})
                     </option>
@@ -1050,28 +1050,28 @@ export const CertificateManagement: React.FC = () => {
       </div>
 
       {/* Section-Wise (Section A – Section L) Group Certificate Download & Passed Students Registry */}
-      <div className="bg-[#0E1132] rounded-3xl border border-purple-500/35 p-6 sm:p-8 shadow-xl space-y-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-purple-500/25">
+      <div className="bg-white dark:bg-[#0E1132] rounded-3xl border border-[#E4E1DA] dark:border-purple-500/35 p-6 sm:p-8 shadow-sm dark:shadow-xl space-y-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-[#E4E1DA] dark:border-purple-500/25">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-cyan-400">
+            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#0E7490] dark:text-cyan-400">
               <FolderDown className="w-4 h-4" />
               <span>Section-Wise Group Certificate Download (Section A – Section L)</span>
             </div>
-            <h2 className="text-xl font-extrabold text-white">
+            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
               Passed Student Certificates by Section (All-in-One PDF Format)
             </h2>
-            <p className="text-xs text-slate-300">
-              Only students who <strong className="text-emerald-300">PASSED</strong> their examination receive a merit certificate. Select any section (<strong className="text-white">Section A</strong> to <strong className="text-white">Section L</strong>) to download all passed student certificates for that section combined into <strong className="text-cyan-300">one single multi-page PDF file</strong>.
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Only students who <strong className="text-emerald-700 dark:text-emerald-300">PASSED</strong> their examination receive a merit certificate. Select any section (<strong className="text-slate-900 dark:text-white">Section A</strong> to <strong className="text-slate-900 dark:text-white">Section L</strong>) to download all passed student certificates for that section combined into <strong className="text-[#0E7490] dark:text-cyan-300">one single multi-page PDF file</strong>.
             </p>
           </div>
 
           {/* Examination Filter + Active Section Group Download Button */}
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 bg-[#141946] border border-purple-500/35 rounded-xl px-3 py-2">
-              <Filter className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+            <div className="flex items-center gap-2 bg-[#F3F1EC] dark:bg-[#141946] border border-[#E4E1DA] dark:border-purple-500/35 rounded-xl px-3 py-2">
+              <Filter className="w-3.5 h-3.5 text-[#7C3AED] dark:text-purple-300 shrink-0" />
               <label
                 htmlFor="cert-exam-filter"
-                className="text-[11px] font-bold text-slate-300 whitespace-nowrap"
+                className="text-[11px] font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap"
               >
                 Examination:
               </label>
@@ -1079,16 +1079,16 @@ export const CertificateManagement: React.FC = () => {
                 id="cert-exam-filter"
                 value={selectedExamFilter}
                 onChange={(e) => setSelectedExamFilter(e.target.value)}
-                className="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer"
+                className="bg-transparent text-xs font-bold text-slate-900 dark:text-white focus:outline-none cursor-pointer"
               >
-                <option value="ALL" className="bg-[#0E1132] text-white">
+                <option value="ALL" className="bg-white dark:bg-[#0E1132] text-slate-900 dark:text-white">
                   All Examinations ({passedCertificatesWithSection.length} Passed)
                 </option>
                 {state.exams.map((ex) => (
                   <option
                     key={ex.id}
                     value={ex.id}
-                    className="bg-[#0E1132] text-white"
+                    className="bg-white dark:bg-[#0E1132] text-slate-900 dark:text-white"
                   >
                     {ex.title}
                   </option>
@@ -1103,7 +1103,7 @@ export const CertificateManagement: React.FC = () => {
                 displayedSectionCertificates.length === 0
               }
               onClick={() => handleGroupDownloadBySection(selectedSectionFilter)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 text-white text-xs font-extrabold shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-all cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 text-white text-xs font-extrabold shadow-sm dark:shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-all cursor-pointer"
             >
               <FolderDown className="w-4 h-4" />
               {batchProgress &&
@@ -1119,9 +1119,9 @@ export const CertificateManagement: React.FC = () => {
         {/* Active Sections Quick One-Click Group Download Cards */}
         {ALL_SECTIONS_A_TO_Z.some((sec) => (sectionCounts[sec] || 0) > 0) && (
           <div className="space-y-2.5">
-            <div className="text-xs font-bold text-purple-200 flex items-center justify-between">
+            <div className="text-xs font-bold text-[#7C3AED] dark:text-purple-200 flex items-center justify-between flex-wrap gap-2">
               <span>Quick Section-Wise Separate Group Downloads (Sections with Passed Students):</span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 Click any section card below to download all passed certificates for that section separately
               </span>
             </div>
@@ -1139,15 +1139,15 @@ export const CertificateManagement: React.FC = () => {
                     onClick={() => setSelectedSectionFilter(sec)}
                     className={`rounded-2xl p-4 border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
                       isSelected
-                        ? 'bg-[#1A215A] border-cyan-400 shadow-[0_0_20px_rgba(56,189,248,0.25)]'
-                        : 'bg-[#131842] border-purple-500/30 hover:border-purple-400/60'
+                        ? 'bg-violet-50/80 dark:bg-[#1A215A] border-[#7C3AED] dark:border-cyan-400 shadow-sm dark:shadow-[0_0_20px_rgba(56,189,248,0.25)]'
+                        : 'bg-[#FAF9F7] dark:bg-[#131842] border-[#E4E1DA] dark:border-purple-500/30 hover:border-[#7C3AED]/50 dark:hover:border-purple-400/60'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-extrabold text-white">
+                      <span className="text-sm font-extrabold text-slate-900 dark:text-white">
                         {sec}
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-mono font-bold">
+                      <span className="px-2.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-400/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-mono font-bold">
                         {count} Passed
                       </span>
                     </div>
@@ -1175,9 +1175,9 @@ export const CertificateManagement: React.FC = () => {
 
         {/* Complete Section A to Section L Selector Bar */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-slate-300 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-cyan-400" />
+          <div className="flex items-center justify-between text-xs flex-wrap gap-2">
+            <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-[#0E7490] dark:text-cyan-400" />
               Filter Passed Students by Section (A – L):
             </span>
             <button
@@ -1185,8 +1185,8 @@ export const CertificateManagement: React.FC = () => {
               onClick={() => setSelectedSectionFilter('ALL')}
               className={`px-3 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
                 selectedSectionFilter === 'ALL'
-                  ? 'bg-cyan-500 text-slate-950 border-cyan-400'
-                  : 'bg-[#141946] text-slate-300 border-purple-500/35 hover:text-white'
+                  ? 'bg-[#0E7490] dark:bg-cyan-500 text-white dark:text-slate-950 border-[#0E7490] dark:border-cyan-400'
+                  : 'bg-[#F3F1EC] dark:bg-[#141946] text-slate-700 dark:text-slate-300 border-[#E4E1DA] dark:border-purple-500/35 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Show All Sections ({passedCertificatesWithSection.length} Passed)
@@ -1205,20 +1205,20 @@ export const CertificateManagement: React.FC = () => {
                   onClick={() => setSelectedSectionFilter(sec)}
                   className={`py-2 px-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center ${
                     active
-                      ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white border-cyan-300 shadow-[0_0_14px_rgba(124,58,237,0.5)]'
+                      ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white border-[#7C3AED] dark:border-cyan-300 shadow-sm dark:shadow-[0_0_14px_rgba(124,58,237,0.5)]'
                       : count > 0
-                      ? 'bg-[#161C4F] text-emerald-300 border-emerald-500/40 hover:border-emerald-400'
-                      : 'bg-[#11153A] text-slate-400 border-purple-500/20 hover:bg-[#161B4A] hover:text-slate-200'
+                      ? 'bg-emerald-50 dark:bg-[#161C4F] text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/40 hover:border-emerald-400'
+                      : 'bg-[#FAF9F7] dark:bg-[#11153A] text-slate-500 dark:text-slate-400 border-[#E4E1DA] dark:border-purple-500/20 hover:bg-[#F3F1EC] dark:hover:bg-[#161B4A] hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
                   <span className="text-[11px] font-extrabold">{shortLabel}</span>
                   <span
                     className={`text-[10px] font-mono ${
                       active
-                        ? 'text-cyan-200 font-bold'
+                        ? 'text-violet-100 dark:text-cyan-200 font-bold'
                         : count > 0
-                        ? 'text-emerald-400 font-bold'
-                        : 'text-slate-500'
+                        ? 'text-emerald-700 dark:text-emerald-400 font-bold'
+                        : 'text-slate-400 dark:text-slate-500'
                     }`}
                   >
                     {count} pass
@@ -1230,16 +1230,16 @@ export const CertificateManagement: React.FC = () => {
         </div>
 
         {/* Passed Students Certificate Table for Selected Section */}
-        <div className="bg-[#0B0E29] rounded-2xl border border-purple-500/30 overflow-hidden">
-          <div className="px-5 py-3.5 bg-[#121742] border-b border-purple-500/25 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-[#FAF9F7] dark:bg-[#0B0E29] rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30 overflow-hidden">
+          <div className="px-5 py-3.5 bg-[#F3F1EC] dark:bg-[#121742] border-b border-[#E4E1DA] dark:border-purple-500/25 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <Award className="w-4 h-4 text-emerald-400" />
-              <span className="text-xs font-extrabold text-white">
+              <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="text-xs font-extrabold text-slate-900 dark:text-white">
                 {selectedSectionFilter === 'ALL'
                   ? 'All Sections (A – L) — Passed Student Certificates'
                   : `${selectedSectionFilter} — Passed Student Certificates`}
               </span>
-              <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-mono font-bold">
+              <span className="px-2.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-400/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-mono font-bold">
                 {displayedSectionCertificates.length} Eligible
               </span>
             </div>
@@ -1262,10 +1262,10 @@ export const CertificateManagement: React.FC = () => {
           </div>
 
           {displayedSectionCertificates.length > 0 ? (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto bg-white dark:bg-transparent">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-purple-500/20 text-[11px] font-bold text-slate-300 uppercase bg-[#0E1235]">
+                  <tr className="border-b border-[#E4E1DA] dark:border-purple-500/20 text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase bg-[#F3F1EC]/70 dark:bg-[#0E1235]">
                     <th className="py-3.5 px-4">Certificate No.</th>
                     <th className="py-3.5 px-4">Passed Student</th>
                     <th className="py-3.5 px-4">Reg ID</th>
@@ -1276,34 +1276,34 @@ export const CertificateManagement: React.FC = () => {
                     <th className="py-3.5 px-4 text-right">Certificate Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-purple-500/15">
+                <tbody className="divide-y divide-[#E4E1DA]/80 dark:divide-purple-500/15">
                   {displayedSectionCertificates.map(({ cert, section }) => (
                     <tr
                       key={cert.id}
-                      className="hover:bg-purple-500/10 transition-colors"
+                      className="hover:bg-violet-50/40 dark:hover:bg-purple-500/10 transition-colors"
                     >
-                      <td className="py-3.5 px-4 font-mono font-bold text-cyan-300">
+                      <td className="py-3.5 px-4 font-mono font-bold text-[#0E7490] dark:text-cyan-300">
                         {cert.certificateNumber}
                       </td>
-                      <td className="py-3.5 px-4 font-bold text-white">
+                      <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
                         {cert.studentName}
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-slate-300">
+                      <td className="py-3.5 px-4 font-mono text-slate-600 dark:text-slate-300">
                         {cert.studentRegId}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className="px-2.5 py-1 rounded-md bg-purple-500/20 border border-purple-400/40 text-purple-200 font-bold text-[11px]">
+                        <span className="px-2.5 py-1 rounded-md bg-violet-50 dark:bg-purple-500/20 border border-violet-200 dark:border-purple-400/40 text-violet-700 dark:text-purple-200 font-bold text-[11px]">
                           {section}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-slate-200 font-semibold">
+                      <td className="py-3.5 px-4 text-slate-700 dark:text-slate-200 font-semibold">
                         {cert.examTitle}
                       </td>
-                      <td className="py-3.5 px-4 font-mono font-bold text-emerald-300">
+                      <td className="py-3.5 px-4 font-mono font-bold text-emerald-700 dark:text-emerald-300">
                         {cert.score} / {cert.maxScore} ({cert.percentage}%)
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className="px-2.5 py-1 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold text-[11px]">
+                        <span className="px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
                           {cert.grade}
                         </span>
                       </td>
@@ -1350,7 +1350,7 @@ export const CertificateManagement: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => setPendingDeleteCertId(null)}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-[11px] font-bold cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 text-[11px] font-bold cursor-pointer"
                               >
                                 Cancel
                               </button>
@@ -1360,7 +1360,7 @@ export const CertificateManagement: React.FC = () => {
                               type="button"
                               aria-label={`Delete certificate ${cert.certificateNumber}`}
                               onClick={() => setPendingDeleteCertId(cert.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-bold cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-bold cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               Delete
@@ -1374,14 +1374,14 @@ export const CertificateManagement: React.FC = () => {
               </table>
             </div>
           ) : (
-            <div className="p-8 text-center space-y-2">
-              <div className="text-sm font-bold text-slate-200">
+            <div className="p-8 text-center space-y-2 bg-white dark:bg-transparent">
+              <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
                 No Passed Student Certificates in{' '}
                 {selectedSectionFilter === 'ALL'
                   ? 'Any Section'
                   : selectedSectionFilter}
               </div>
-              <p className="text-xs text-slate-400 max-w-md mx-auto">
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                 Only students who pass their examination automatically receive a
                 certificate. Switch to a highlighted section above or select
                 &ldquo;Show All Sections&rdquo; to view passed students in other

@@ -8,6 +8,7 @@ import {
   applyLiveCompilerMetadata,
 } from '../utils/examLogic.ts';
 import { UiThemeId, resolveUiTheme } from '../utils/uiThemes.ts';
+import { loadFirebaseModule } from './firebaseLoader.ts';
 
 export const ALL_SECTIONS: string[] = Array.from({ length: 12 }, (_, i) =>
   String.fromCharCode(65 + i)
@@ -224,8 +225,135 @@ export interface ExamAttempt {
   percentage: number;
   passed: boolean;
   violationCount: number;
+  attemptNumber?: number;
+  terminatedByProctoring?: boolean;
+  terminationReason?: string;
+  retakeRequestId?: string;
   overallFeedback?: string;
   updatedAtMs?: number;
+}
+
+export type RetakeRequestStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'consumed'
+  | 'revoked';
+
+export interface RetakeRequest {
+  id: string;
+  examId: string;
+  examTitle: string;
+  subjectName: string;
+  studentId: string;
+  studentName: string;
+  studentRegId: string;
+  studentEmail: string;
+  section: string;
+  previousAttemptId: string;
+  previousAttemptStatus: 'completed' | 'terminated';
+  previousScorePercentage: number;
+  previousViolationCount: number;
+  source: 'student-request' | 'admin-direct';
+  reason: string;
+  status: RetakeRequestStatus;
+  adminNote?: string;
+  requestedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  consumedAt?: string;
+  retakeAttemptId?: string;
+  updatedAtMs?: number;
+}
+
+export interface StudentExamRetakeSummary {
+  inProgressAttempt?: ExamAttempt;
+  finishedAttempts: ExamAttempt[];
+  latestFinishedAttempt?: ExamAttempt;
+  latestPublishedAttempt?: ExamAttempt;
+  latestSubmittedAttempt?: ExamAttempt;
+  approvedRequest?: RetakeRequest;
+  pendingRequest?: RetakeRequest;
+  latestRejectedRequest?: RetakeRequest;
+  canStartFresh: boolean;
+  canStartApprovedRetake: boolean;
+  canRequestRetake: boolean;
+  isLocked: boolean;
+}
+
+export function evaluateStudentExamRetakeState(
+  attempts: ExamAttempt[],
+  retakeRequests: RetakeRequest[],
+  studentId: string,
+  examId: string
+): StudentExamRetakeSummary {
+  const sortNewest = <T extends { updatedAtMs?: number; submittedAt?: string; startedAt?: string; requestedAt?: string }>(
+    list: T[]
+  ): T[] =>
+    [...list].sort((a, b) => {
+      const ta =
+        Number(a.updatedAtMs || 0) ||
+        Date.parse(a.submittedAt || a.startedAt || a.requestedAt || '') ||
+        0;
+      const tb =
+        Number(b.updatedAtMs || 0) ||
+        Date.parse(b.submittedAt || b.startedAt || b.requestedAt || '') ||
+        0;
+      return tb - ta;
+    });
+
+  const examAttempts = sortNewest(
+    (attempts || []).filter((a) => a.studentId === studentId && a.examId === examId)
+  );
+  const inProgressAttempt = examAttempts.find((a) => a.status === 'in-progress');
+  const finishedAttempts = examAttempts.filter((a) => a.status !== 'in-progress');
+  const latestFinishedAttempt = finishedAttempts[0];
+  const latestPublishedAttempt = finishedAttempts.find((a) => a.status === 'published');
+  const latestSubmittedAttempt = finishedAttempts.find(
+    (a) => a.status === 'submitted' || a.status === 'evaluated'
+  );
+
+  const examRequests = sortNewest(
+    (retakeRequests || []).filter((r) => r.studentId === studentId && r.examId === examId)
+  );
+  const approvedRequest = examRequests.find(
+    (r) => r.status === 'approved' && !r.retakeAttemptId
+  );
+  const pendingRequest = examRequests.find((r) => r.status === 'pending');
+
+  const latestFinishedTs = latestFinishedAttempt
+    ? Number(latestFinishedAttempt.updatedAtMs || 0) ||
+      Date.parse(latestFinishedAttempt.submittedAt || latestFinishedAttempt.startedAt || '') ||
+      0
+    : 0;
+  const latestRejectedRequest = examRequests.find((r) => {
+    if (r.status !== 'rejected') return false;
+    const reqTs =
+      Number(r.updatedAtMs || 0) || Date.parse(r.reviewedAt || r.requestedAt || '') || 0;
+    return reqTs >= latestFinishedTs || r.previousAttemptId === latestFinishedAttempt?.id;
+  });
+
+  const hasFinished = finishedAttempts.length > 0;
+  const canStartFresh = !inProgressAttempt && !hasFinished;
+  const canStartApprovedRetake = !inProgressAttempt && hasFinished && Boolean(approvedRequest);
+  const canRequestRetake =
+    !inProgressAttempt && hasFinished && !approvedRequest && !pendingRequest;
+  const isLocked = !inProgressAttempt && hasFinished && !approvedRequest;
+
+  return {
+    inProgressAttempt,
+    finishedAttempts,
+    latestFinishedAttempt,
+    latestPublishedAttempt,
+    latestSubmittedAttempt,
+    approvedRequest,
+    pendingRequest,
+    latestRejectedRequest,
+    canStartFresh,
+    canStartApprovedRetake,
+    canRequestRetake,
+    isLocked,
+  };
 }
 
 export interface ViolationEvent {
@@ -328,6 +456,7 @@ export interface ExamStoreState {
   questions: Question[];
   attempts: ExamAttempt[];
   violations: ViolationEvent[];
+  retakeRequests: RetakeRequest[];
   certificates: CertificateRecord[];
   certificateTemplate: CertificateTemplateConfig;
   activities: ActivityLog[];
@@ -695,6 +824,12 @@ export function mergeSharedPlatformState(
     deletedSet
   );
 
+  const retakeRequests = mergeArrayById<RetakeRequest>(
+    current.retakeRequests || [],
+    incoming.retakeRequests || [],
+    deletedSet
+  );
+
   const certificates = mergeArrayById<CertificateRecord>(
     current.certificates || [],
     incoming.certificates || [],
@@ -796,6 +931,7 @@ export function mergeSharedPlatformState(
     questions,
     attempts,
     violations,
+    retakeRequests,
     certificates,
     certificateTemplate,
     activities,
@@ -816,6 +952,7 @@ function createInitialSeedState(): ExamStoreState {
   const questions: Question[] = [];
   const attempts: ExamAttempt[] = [];
   const violations: ViolationEvent[] = [];
+  const retakeRequests: RetakeRequest[] = [];
   const certificates: CertificateRecord[] = [];
   const activities: ActivityLog[] = [];
 
@@ -833,6 +970,7 @@ function createInitialSeedState(): ExamStoreState {
     questions,
     attempts,
     violations,
+    retakeRequests,
     certificates,
     certificateTemplate: {
       institutionName: 'Panimalar Engineering College',
@@ -879,6 +1017,91 @@ function createInitialSeedState(): ExamStoreState {
   };
 }
 
+export interface PlatformDataCounts {
+  students: number;
+  subjects: number;
+  exams: number;
+  questions: number;
+  attempts: number;
+  violations: number;
+  certificates: number;
+  total: number;
+}
+
+export function summarizePlatformDataCounts(
+  state?: Partial<ExamStoreState> | Record<string, any> | null
+): PlatformDataCounts {
+  const students = Array.isArray(state?.students) ? state.students.length : 0;
+  const subjects = Array.isArray(state?.subjects) ? state.subjects.length : 0;
+  const exams = Array.isArray(state?.exams) ? state.exams.length : 0;
+  const questions = Array.isArray(state?.questions) ? state.questions.length : 0;
+  const attempts = Array.isArray(state?.attempts) ? state.attempts.length : 0;
+  const violations = Array.isArray(state?.violations) ? state.violations.length : 0;
+  const certificates = Array.isArray(state?.certificates) ? state.certificates.length : 0;
+  return {
+    students,
+    subjects,
+    exams,
+    questions,
+    attempts,
+    violations,
+    certificates,
+    total: students + subjects + exams + questions + attempts + violations + certificates,
+  };
+}
+
+export function hasCollectionRecords(
+  state?: Partial<ExamStoreState> | Record<string, any> | null
+): boolean {
+  return summarizePlatformDataCounts(state).total > 0;
+}
+
+export function formatPlatformCountsSummary(counts: PlatformDataCounts): string {
+  const parts: string[] = [];
+  if (counts.students > 0) parts.push(`${counts.students} student${counts.students === 1 ? '' : 's'}`);
+  if (counts.subjects > 0) parts.push(`${counts.subjects} subject${counts.subjects === 1 ? '' : 's'}`);
+  if (counts.exams > 0) parts.push(`${counts.exams} exam${counts.exams === 1 ? '' : 's'}`);
+  if (counts.questions > 0) parts.push(`${counts.questions} question${counts.questions === 1 ? '' : 's'}`);
+  if (counts.attempts > 0) parts.push(`${counts.attempts} attempt${counts.attempts === 1 ? '' : 's'}`);
+  if (counts.certificates > 0) parts.push(`${counts.certificates} certificate${counts.certificates === 1 ? '' : 's'}`);
+  return parts.length > 0 ? parts.join(', ') : '0 records';
+}
+
+export function shouldPreserveLocalCollectionsOverEmptyRemote(
+  localState: Partial<ExamStoreState>,
+  remoteState: Partial<ExamStoreState>
+): boolean {
+  if (!hasCollectionRecords(localState) || hasCollectionRecords(remoteState)) {
+    return false;
+  }
+  const deletedSet = new Set<string>(
+    Array.isArray(remoteState.deletedIds) ? remoteState.deletedIds : []
+  );
+  const allLocalIds: string[] = [
+    ...(Array.isArray(localState.students) ? localState.students.map((s) => s.id) : []),
+    ...(Array.isArray(localState.subjects) ? localState.subjects.map((s) => s.id) : []),
+    ...(Array.isArray(localState.exams) ? localState.exams.map((e) => e.id) : []),
+    ...(Array.isArray(localState.questions) ? localState.questions.map((q) => q.id) : []),
+    ...(Array.isArray(localState.attempts) ? localState.attempts.map((a) => a.id) : []),
+    ...(Array.isArray(localState.certificates) ? localState.certificates.map((c) => c.id) : []),
+  ].filter(Boolean);
+
+  // If any local record was NOT explicitly deleted in remoteState.deletedIds,
+  // treat the empty remote payload as an ephemeral container reset and preserve local records.
+  return allLocalIds.some((id) => !deletedSet.has(id));
+}
+
+export interface CloudSyncStatus {
+  connected: boolean;
+  email: string | null;
+  lastCloudSyncedAt: number | null;
+  lastCloudRestoredAt: number | null;
+  isRestoring: boolean;
+  isBackingUp: boolean;
+  message: string | null;
+  error: string | null;
+}
+
 class ExamStore {
   private state: ExamStoreState;
   private listeners: Set<() => void> = new Set();
@@ -895,6 +1118,22 @@ class ExamStore {
   // Non-secret UI hint indicating a session was active prior to refresh so App avoids welcome flash
   private adminSessionHintOnBoot = false;
   private studentSessionHintOnBoot = false;
+  // Firestore Cloud Backup & Real-Time Restore state (Admin-only via verified Firebase Google Auth)
+  private cloudSyncInitialized = false;
+  private cloudAuthUnsub: (() => void) | null = null;
+  private cloudSnapshotUnsub: (() => void) | null = null;
+  private cloudMirrorTimer: ReturnType<typeof setTimeout> | null = null;
+  private cloudAutoRestoreAttempted = false;
+  private cloudSyncStatus: CloudSyncStatus = {
+    connected: false,
+    email: null,
+    lastCloudSyncedAt: null,
+    lastCloudRestoredAt: null,
+    isRestoring: false,
+    isBackingUp: false,
+    message: null,
+    error: null,
+  };
 
   constructor() {
     this.state = this.loadFromStorage();
@@ -902,6 +1141,28 @@ class ExamStore {
       this.initCrossDeviceSync();
       void this.hydrateCompilerCapabilities();
     }
+  }
+
+  public getCloudSyncStatus(): CloudSyncStatus {
+    return { ...this.cloudSyncStatus };
+  }
+
+  private emitListeners() {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {
+        // isolate UI listener errors
+      }
+    }
+  }
+
+  private updateCloudSyncStatus(patch: Partial<CloudSyncStatus>) {
+    this.cloudSyncStatus = {
+      ...this.cloudSyncStatus,
+      ...patch,
+    };
+    this.emitListeners();
   }
 
   private async hydrateCompilerCapabilities() {
@@ -973,14 +1234,15 @@ class ExamStore {
   private async fetchApiWithRetry(
     url: string,
     init: RequestInit = {},
-    maxAttempts = 3
+    maxAttempts = 3,
+    timeoutMs = 15000
   ): Promise<Response> {
     let lastError: unknown = null;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const controller =
         typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = controller
-        ? globalThis.setTimeout(() => controller.abort(), 15000)
+        ? globalThis.setTimeout(() => controller.abort(), timeoutMs)
         : null;
       try {
         const res = await fetch(url, {
@@ -1097,15 +1359,32 @@ class ExamStore {
       this.state.isAuthenticated && this.state.currentUser.role === 'student';
 
     let baseForMerge: Partial<ExamStoreState> = this.state;
+    let shouldPushLocalRecoveryToServer = false;
+
     if (!this.state.isAuthenticated) {
-      // Unauthenticated public view: only branding settings + aggregate publicSummary counts
-      baseForMerge = {
-        ...createInitialSeedState(),
-        settings: remoteState.settings ?? this.state.settings,
-        publicSummary: remoteState.publicSummary ?? this.state.publicSummary,
-        settingsUpdatedAt:
-          remoteState.settingsUpdatedAt ?? this.state.settingsUpdatedAt,
-      };
+      // Unauthenticated public view: update branding settings & publicSummary in memory only,
+      // without erasing cached local collections while a saved session cookie is still restoring.
+      const nextSettings = remoteState.settings
+        ? { ...this.state.settings, ...remoteState.settings }
+        : this.state.settings;
+      const nextSummary = remoteState.publicSummary ?? this.state.publicSummary;
+      const nextSettingsTs =
+        remoteState.settingsUpdatedAt ?? this.state.settingsUpdatedAt;
+      const changed =
+        JSON.stringify(nextSettings) !== JSON.stringify(this.state.settings) ||
+        JSON.stringify(nextSummary) !== JSON.stringify(this.state.publicSummary);
+      if (changed) {
+        this.isApplyingRemote = true;
+        this.state = {
+          ...this.state,
+          settings: nextSettings,
+          publicSummary: nextSummary,
+          settingsUpdatedAt: nextSettingsTs,
+        };
+        this.emitListeners();
+        this.isApplyingRemote = false;
+      }
+      return;
     } else if (isStudentSession) {
       // Student session: treat server's role-scoped projection as authoritative for catalog
       // while preserving newer local in-progress attempts/violations via updatedAtMs merge
@@ -1117,6 +1396,7 @@ class ExamStore {
         questions: remoteState.questions ?? [],
         attempts: this.state.attempts,
         violations: this.state.violations,
+        retakeRequests: this.state.retakeRequests || [],
         certificates: remoteState.certificates ?? this.state.certificates,
         deletedIds: remoteState.deletedIds ?? this.state.deletedIds,
         deletedTimestamps:
@@ -1130,6 +1410,17 @@ class ExamStore {
         templateUpdatedAt:
           remoteState.templateUpdatedAt ?? this.state.templateUpdatedAt,
         adminUpdatedAt: remoteAdminTime || localAdminTime,
+      };
+    } else if (
+      isAdminSession &&
+      shouldPreserveLocalCollectionsOverEmptyRemote(this.state, remoteState)
+    ) {
+      // Ephemeral server disk restarted empty while Admin still has local/cloud records:
+      // preserve Admin collections and immediately rehydrate the Express server.
+      shouldPushLocalRecoveryToServer = true;
+      baseForMerge = {
+        ...this.state,
+        adminUpdatedAt: Math.max(localAdminTime, remoteAdminTime, Date.now()),
       };
     } else if (
       remoteAdminTime > localAdminTime ||
@@ -1160,6 +1451,22 @@ class ExamStore {
 
     const merged = mergeSharedPlatformState(baseForMerge, remoteState);
     const afterJson = JSON.stringify(merged);
+
+    if (shouldPushLocalRecoveryToServer && !this.isApplyingRemote) {
+      this.state = {
+        ...this.state,
+        ...merged,
+        adminUpdatedAt: Math.max(
+          Number(merged.adminUpdatedAt || 0),
+          remoteAdminTime + 1,
+          Date.now()
+        ),
+      };
+      this.saveToStorage();
+      this.emitListeners();
+      void this.pushStateToRemote('admin');
+      return;
+    }
 
     if (beforeJson !== afterJson) {
       this.isApplyingRemote = true;
@@ -1332,6 +1639,8 @@ class ExamStore {
           }
           this.applyRemoteState(apiRes.state);
         }
+        // Mirror non-empty Admin state to Cloud Firestore whenever Google Cloud Sync is connected
+        this.scheduleCloudFirestoreMirror();
       } else {
         if (!this.hasActiveStudentAuth()) {
           return;
@@ -1348,6 +1657,9 @@ class ExamStore {
                 students: shared.students.filter((s) => s.id === selfId),
                 attempts: shared.attempts.filter((a) => a.studentId === selfId),
                 violations: shared.violations.filter((v) => v.studentId === selfId),
+                retakeRequests: (shared.retakeRequests || []).filter(
+                  (r) => r.studentId === selfId
+                ),
               },
             }),
           },
@@ -1646,6 +1958,7 @@ class ExamStore {
         this.state.isAuthenticated = true;
         this.lastRemoteApiUpdatedAt = -1;
         await this.syncWithRemoteNow(false, false);
+        void this.initAdminCloudSync();
         this.saveToStorage();
         for (const listener of this.listeners) {
           try {
@@ -1780,6 +2093,7 @@ class ExamStore {
     } catch {
       // non-fatal background sync error
     }
+    void this.initAdminCloudSync();
     for (const listener of this.listeners) {
       try {
         listener();
@@ -1860,6 +2174,7 @@ class ExamStore {
       } catch {
         // non-fatal: keep authenticated session even if remote sync retries in background
       }
+      void this.initAdminCloudSync();
       this.saveToStorage();
       for (const listener of this.listeners) {
         try {
@@ -2186,6 +2501,7 @@ class ExamStore {
     this.adminSessionHintOnBoot = false;
     this.studentSessionHintOnBoot = false;
     this.lastRemoteApiUpdatedAt = -1;
+    this.teardownAdminCloudSync();
 
     if (typeof window !== 'undefined') {
       if (wasAdmin) {
@@ -2397,29 +2713,70 @@ class ExamStore {
   public bulkImportStudents(
     rows: Array<{
       studentId: string;
-      name: string;
-      email: string;
-      department: string;
-      year: string;
+      name?: string;
+      email?: string;
+      department?: string;
+      year?: string;
       section?: string;
-    }>
-  ): number {
+      password?: string;
+      hasCustomPassword?: boolean;
+    }>,
+    options?: { updateExisting?: boolean }
+  ): { added: number; updated: number; skipped: number } {
     let added = 0;
+    let updated = 0;
+    let skipped = 0;
+    const updateExisting = Boolean(options?.updateExisting);
+
     for (const r of rows) {
-      if (!r.studentId) continue;
-      const exists = this.state.students.some(
-        (s) => s.studentId.toLowerCase() === r.studentId.trim().toLowerCase()
+      const cleanId = String(r.studentId || '').trim();
+      if (!cleanId) continue;
+      const existing = this.state.students.find(
+        (s) => s.studentId.trim().toLowerCase() === cleanId.toLowerCase()
       );
-      if (!exists) {
-        this.addStudent(r, true);
+      if (existing) {
+        if (!updateExisting) {
+          skipped++;
+          continue;
+        }
+        const patch: Partial<
+          Pick<
+            StudentRecord,
+            'studentId' | 'name' | 'email' | 'department' | 'year' | 'section' | 'password'
+          >
+        > = {};
+        if (r.name && r.name.trim()) patch.name = r.name.trim();
+        if (r.email && r.email.trim()) patch.email = r.email.trim();
+        if (r.department && r.department.trim()) patch.department = r.department.trim();
+        if (r.year && r.year.trim()) patch.year = r.year.trim();
+        if (r.section && r.section.trim()) patch.section = r.section.trim();
+        if (r.password && r.password.trim()) patch.password = r.password.trim();
+        this.updateStudent(existing.id, patch);
+        updated++;
+      } else {
+        this.addStudent(
+          {
+            studentId: cleanId,
+            name: r.name?.trim() || `Student ${cleanId.toUpperCase()}`,
+            email: r.email?.trim() || '',
+            department: r.department?.trim() || 'AI & Data Science',
+            year: r.year?.trim() || 'Year 1',
+            section: r.section?.trim() || 'A',
+            password: r.password?.trim() || cleanId.toUpperCase(),
+          },
+          true
+        );
         added++;
       }
     }
-    if (added > 0) {
-      this.logActivity('student', `Bulk imported ${added} new student(s) into roster`);
+    if (added > 0 || updated > 0) {
+      this.logActivity(
+        'student',
+        `Bulk student import completed: ${added} added, ${updated} updated, ${skipped} skipped`
+      );
       this.notify('admin');
     }
-    return added;
+    return { added, updated, skipped };
   }
 
   public toggleStudentStatus(id: string) {
@@ -2859,7 +3216,7 @@ class ExamStore {
     examId: string,
     studentId: string,
     silent: boolean = false
-  ): ExamAttempt {
+  ): ExamAttempt | null {
     const exam = this.state.exams.find((e) => e.id === examId);
     const student = this.state.students.find((s) => s.id === studentId);
     const examQuestions = this.state.questions.filter((q) => q.examId === examId);
@@ -2935,6 +3292,18 @@ class ExamStore {
       return existing;
     }
 
+    // Enforce Admin-approved retake gate whenever the student already has a completed or terminated attempt
+    const retakeSummary = evaluateStudentExamRetakeState(
+      this.state.attempts,
+      this.state.retakeRequests || [],
+      studentId,
+      examId
+    );
+    const priorFinishedCount = retakeSummary.finishedAttempts.length;
+    if (priorFinishedCount > 0 && !retakeSummary.approvedRequest) {
+      return null;
+    }
+
     const initialAnswers: Record<string, StudentAnswer> = {};
     for (const q of examQuestions) {
       if (q.type === 'programming') {
@@ -2948,6 +3317,7 @@ class ExamStore {
     }
 
     const now = this.nextTimestamp();
+    const approvedGrant = retakeSummary.approvedRequest;
     const attempt: ExamAttempt = {
       id: `att-${now}`,
       examId,
@@ -2970,13 +3340,33 @@ class ExamStore {
       percentage: 0,
       passed: false,
       violationCount: 0,
+      attemptNumber: priorFinishedCount + 1,
+      ...(approvedGrant ? { retakeRequestId: approvedGrant.id } : {}),
       updatedAtMs: now,
     };
+
+    // Consume the single-use Admin-approved retake grant atomically as the new attempt starts
+    if (approvedGrant) {
+      const consumedTs = this.nextTimestamp();
+      this.state.retakeRequests = (this.state.retakeRequests || []).map((req) =>
+        req.id === approvedGrant.id
+          ? {
+              ...req,
+              status: 'consumed',
+              consumedAt: new Date().toISOString(),
+              retakeAttemptId: attempt.id,
+              updatedAtMs: consumedTs,
+            }
+          : req
+      );
+    }
 
     this.state.attempts = [attempt, ...this.state.attempts];
     this.logActivity(
       'exam',
-      `Exam started: ${attempt.examTitle} by ${attempt.studentName}`
+      approvedGrant
+        ? `Approved retake (Attempt #${attempt.attemptNumber}) started: ${attempt.examTitle} by ${attempt.studentName}`
+        : `Exam started: ${attempt.examTitle} by ${attempt.studentName}`
     );
     if (silent) {
       this.saveToStorage();
@@ -2984,6 +3374,301 @@ class ExamStore {
       this.notify();
     }
     return attempt;
+  }
+
+  public getStudentExamRetakeSummary(
+    studentId: string,
+    examId: string
+  ): StudentExamRetakeSummary {
+    return evaluateStudentExamRetakeState(
+      this.state.attempts,
+      this.state.retakeRequests || [],
+      studentId,
+      examId
+    );
+  }
+
+  public async submitRetakeRequest(
+    examId: string,
+    rawReason: string
+  ): Promise<{ ok: boolean; request?: RetakeRequest; error?: string }> {
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'student') {
+      return { ok: false, error: 'Student sign-in is required to request a retake.' };
+    }
+    const reason = rawReason.trim();
+    if (reason.length < 10) {
+      return {
+        ok: false,
+        error: 'Please enter a brief reason (at least 10 characters) for Administrator review.',
+      };
+    }
+    if (reason.length > 600) {
+      return {
+        ok: false,
+        error: 'Retake reason must be 600 characters or fewer.',
+      };
+    }
+
+    const studentId = this.state.currentUser.id;
+    const exam = this.state.exams.find((e) => e.id === examId);
+    if (!exam) {
+      return { ok: false, error: 'Examination not found.' };
+    }
+
+    const summary = evaluateStudentExamRetakeState(
+      this.state.attempts,
+      this.state.retakeRequests || [],
+      studentId,
+      examId
+    );
+    if (summary.inProgressAttempt) {
+      return { ok: false, error: 'You already have an active attempt in progress for this exam.' };
+    }
+    if (!summary.latestFinishedAttempt) {
+      return { ok: false, error: 'You have not finished an attempt for this exam yet.' };
+    }
+    if (summary.approvedRequest) {
+      return { ok: false, error: 'An Administrator has already approved your retake for this exam.' };
+    }
+    if (summary.pendingRequest) {
+      return { ok: false, error: 'Your retake request is already pending Administrator review.' };
+    }
+
+    const prev = summary.latestFinishedAttempt;
+    const stuRecord = this.state.students.find((s) => s.id === studentId);
+    const maxViolations = this.state.settings.maxViolationsAllowed || 3;
+    const wasTerminated =
+      Boolean(prev.terminatedByProctoring) || prev.violationCount >= maxViolations;
+
+    const now = this.nextTimestamp();
+    const request: RetakeRequest = {
+      id: `retake-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      examId: exam.id,
+      examTitle: exam.title,
+      subjectName: exam.subjectName,
+      studentId,
+      studentName: stuRecord?.name || this.state.currentUser.name,
+      studentRegId:
+        stuRecord?.studentId || this.state.currentUser.studentId || prev.studentRegId,
+      studentEmail: stuRecord?.email || this.state.currentUser.email,
+      section: normalizeSection(stuRecord?.section || this.state.currentUser.section || 'A'),
+      previousAttemptId: prev.id,
+      previousAttemptStatus: wasTerminated ? 'terminated' : 'completed',
+      previousScorePercentage: prev.percentage,
+      previousViolationCount: prev.violationCount,
+      source: 'student-request',
+      reason,
+      status: 'pending',
+      requestedAt: new Date().toISOString(),
+      updatedAtMs: now,
+    };
+
+    this.state.retakeRequests = [request, ...(this.state.retakeRequests || [])];
+    this.notify('student');
+    await this.pushStateToRemote('student');
+    return { ok: true, request };
+  }
+
+  public approveRetakeRequest(
+    requestId: string,
+    adminNote?: string
+  ): { ok: boolean; request?: RetakeRequest; error?: string } {
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator authentication is required.' };
+    }
+    const existing = (this.state.retakeRequests || []).find((r) => r.id === requestId);
+    if (!existing) {
+      return { ok: false, error: 'Retake request not found.' };
+    }
+    if (existing.status === 'consumed') {
+      return { ok: false, error: 'This retake approval has already been used by the student.' };
+    }
+
+    const now = this.nextTimestamp();
+    const cleanNote = (adminNote || '').trim().slice(0, 400);
+    const updated: RetakeRequest = {
+      ...existing,
+      status: 'approved',
+      adminNote: cleanNote || existing.adminNote,
+      reviewedAt: new Date().toISOString(),
+      reviewedBy: this.state.currentUser.name || 'Administrator',
+      updatedAtMs: now,
+    };
+
+    this.state.retakeRequests = (this.state.retakeRequests || []).map((r) =>
+      r.id === requestId ? updated : r
+    );
+    this.markAdminModified();
+    this.logActivity(
+      'exam',
+      `Approved exam retake for ${updated.studentName} (${updated.studentRegId}) — ${updated.examTitle}`
+    );
+    this.notify('admin');
+    return { ok: true, request: updated };
+  }
+
+  public rejectRetakeRequest(
+    requestId: string,
+    adminNote?: string
+  ): { ok: boolean; request?: RetakeRequest; error?: string } {
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator authentication is required.' };
+    }
+    const existing = (this.state.retakeRequests || []).find((r) => r.id === requestId);
+    if (!existing) {
+      return { ok: false, error: 'Retake request not found.' };
+    }
+    if (existing.status === 'consumed') {
+      return { ok: false, error: 'Cannot decline a retake that has already been started.' };
+    }
+
+    const now = this.nextTimestamp();
+    const cleanNote = (adminNote || '').trim().slice(0, 400);
+    const updated: RetakeRequest = {
+      ...existing,
+      status: 'rejected',
+      adminNote: cleanNote || 'Retake request declined by Administrator.',
+      reviewedAt: new Date().toISOString(),
+      reviewedBy: this.state.currentUser.name || 'Administrator',
+      updatedAtMs: now,
+    };
+
+    this.state.retakeRequests = (this.state.retakeRequests || []).map((r) =>
+      r.id === requestId ? updated : r
+    );
+    this.markAdminModified();
+    this.logActivity(
+      'exam',
+      `Declined exam retake for ${updated.studentName} (${updated.studentRegId}) — ${updated.examTitle}`
+    );
+    this.notify('admin');
+    return { ok: true, request: updated };
+  }
+
+  public revokeRetakeApproval(
+    requestId: string,
+    adminNote?: string
+  ): { ok: boolean; request?: RetakeRequest; error?: string } {
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator authentication is required.' };
+    }
+    const existing = (this.state.retakeRequests || []).find((r) => r.id === requestId);
+    if (!existing) {
+      return { ok: false, error: 'Retake approval record not found.' };
+    }
+    if (existing.status !== 'approved') {
+      return { ok: false, error: 'Only unused approved retake grants can be revoked.' };
+    }
+
+    const now = this.nextTimestamp();
+    const cleanNote = (adminNote || '').trim().slice(0, 400);
+    const updated: RetakeRequest = {
+      ...existing,
+      status: 'revoked',
+      adminNote: cleanNote || 'Retake approval revoked by Administrator.',
+      reviewedAt: new Date().toISOString(),
+      reviewedBy: this.state.currentUser.name || 'Administrator',
+      updatedAtMs: now,
+    };
+
+    this.state.retakeRequests = (this.state.retakeRequests || []).map((r) =>
+      r.id === requestId ? updated : r
+    );
+    this.markAdminModified();
+    this.logActivity(
+      'exam',
+      `Revoked unused retake approval for ${updated.studentName} (${updated.studentRegId}) — ${updated.examTitle}`
+    );
+    this.notify('admin');
+    return { ok: true, request: updated };
+  }
+
+  public grantDirectRetake(
+    studentId: string,
+    examId: string,
+    adminNote?: string
+  ): { ok: boolean; request?: RetakeRequest; error?: string } {
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator authentication is required.' };
+    }
+    const student = this.state.students.find((s) => s.id === studentId);
+    const exam = this.state.exams.find((e) => e.id === examId);
+    if (!student || !exam) {
+      return { ok: false, error: 'Selected student or examination could not be found.' };
+    }
+
+    const summary = evaluateStudentExamRetakeState(
+      this.state.attempts,
+      this.state.retakeRequests || [],
+      studentId,
+      examId
+    );
+    if (summary.inProgressAttempt) {
+      return {
+        ok: false,
+        error: `${student.name} already has an active in-progress attempt for this examination.`,
+      };
+    }
+    if (!summary.latestFinishedAttempt) {
+      return {
+        ok: false,
+        error: `${student.name} has no completed or terminated attempt for this examination yet.`,
+      };
+    }
+    if (summary.approvedRequest) {
+      return {
+        ok: true,
+        request: summary.approvedRequest,
+      };
+    }
+
+    // If the student already submitted a pending request, promote it directly to approved
+    if (summary.pendingRequest) {
+      return this.approveRetakeRequest(
+        summary.pendingRequest.id,
+        adminNote || 'Approved directly by Administrator.'
+      );
+    }
+
+    const prev = summary.latestFinishedAttempt;
+    const maxViolations = this.state.settings.maxViolationsAllowed || 3;
+    const wasTerminated =
+      Boolean(prev.terminatedByProctoring) || prev.violationCount >= maxViolations;
+    const cleanNote = (adminNote || '').trim().slice(0, 400);
+    const now = this.nextTimestamp();
+
+    const directGrant: RetakeRequest = {
+      id: `retake-direct-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      examId: exam.id,
+      examTitle: exam.title,
+      subjectName: exam.subjectName,
+      studentId: student.id,
+      studentName: student.name,
+      studentRegId: student.studentId,
+      studentEmail: student.email,
+      section: normalizeSection(student.section || 'A'),
+      previousAttemptId: prev.id,
+      previousAttemptStatus: wasTerminated ? 'terminated' : 'completed',
+      previousScorePercentage: prev.percentage,
+      previousViolationCount: prev.violationCount,
+      source: 'admin-direct',
+      reason: cleanNote || 'Directly unlocked by Administrator.',
+      status: 'approved',
+      adminNote: cleanNote || 'Directly unlocked by Administrator.',
+      requestedAt: new Date().toISOString(),
+      reviewedAt: new Date().toISOString(),
+      reviewedBy: this.state.currentUser.name || 'Administrator',
+      updatedAtMs: now,
+    };
+
+    this.state.retakeRequests = [directGrant, ...(this.state.retakeRequests || [])];
+    this.markAdminModified();
+    this.logActivity(
+      'exam',
+      `Directly unlocked exam retake for ${student.name} (${student.studentId}) — ${exam.title}`
+    );
+    this.notify('admin');
+    return { ok: true, request: directGrant };
   }
 
   public saveStudentAnswer(
@@ -3072,7 +3757,10 @@ class ExamStore {
     return event;
   }
 
-  public submitAttempt(attemptId: string): ExamAttempt | undefined {
+  public submitAttempt(
+    attemptId: string,
+    options?: { terminatedByProctoring?: boolean; terminationReason?: string }
+  ): ExamAttempt | undefined {
     const att = this.state.attempts.find((a) => a.id === attemptId);
     if (!att) return undefined;
 
@@ -3131,6 +3819,17 @@ class ExamStore {
     const nextStatus: ExamAttempt['status'] =
       !hasDescriptive || exam?.status === 'Results Published' ? 'published' : 'submitted';
 
+    const maxViolations = this.state.settings.maxViolationsAllowed || 3;
+    const isProctoringTerminated =
+      Boolean(options?.terminatedByProctoring) ||
+      Boolean(att.terminatedByProctoring) ||
+      att.violationCount >= maxViolations;
+    const terminationReason = isProctoringTerminated
+      ? options?.terminationReason ||
+        att.terminationReason ||
+        `Automatically terminated after reaching ${att.violationCount}/${maxViolations} proctoring violations.`
+      : undefined;
+
     const finalized: ExamAttempt = {
       ...att,
       status: nextStatus,
@@ -3144,6 +3843,9 @@ class ExamStore {
       maxScore,
       percentage,
       passed,
+      ...(isProctoringTerminated
+        ? { terminatedByProctoring: true, terminationReason }
+        : {}),
       updatedAtMs: this.nextTimestamp(),
     };
 
@@ -3156,8 +3858,10 @@ class ExamStore {
     }
 
     this.logActivity(
-      'exam',
-      `Attempt submitted by ${finalized.studentName} for ${finalized.examTitle} (${finalized.totalScore}/${finalized.maxScore})`
+      isProctoringTerminated ? 'violation' : 'exam',
+      isProctoringTerminated
+        ? `Exam terminated (proctoring limit) for ${finalized.studentName} in ${finalized.examTitle}`
+        : `Attempt submitted by ${finalized.studentName} for ${finalized.examTitle} (${finalized.totalScore}/${finalized.maxScore})`
     );
     this.notify();
     return finalized;
@@ -3168,9 +3872,10 @@ class ExamStore {
    * so results, answer keys, and merit certificates are immediately accurate.
    */
   public async submitAttemptAndSync(
-    attemptId: string
+    attemptId: string,
+    options?: { terminatedByProctoring?: boolean; terminationReason?: string }
   ): Promise<ExamAttempt | undefined> {
-    const submitted = this.submitAttempt(attemptId);
+    const submitted = this.submitAttempt(attemptId, options);
     if (!submitted) return undefined;
     const role =
       this.state.isAuthenticated && this.state.currentUser.role === 'admin'
@@ -3218,7 +3923,8 @@ class ExamStore {
             maxMarks: params.maxMarks,
           }),
         },
-        2
+        2,
+        30000
       );
       const data = await res.json().catch(() => null);
       if (res.ok && data && typeof data === 'object' && Array.isArray(data.results)) {
@@ -3311,7 +4017,8 @@ class ExamStore {
             customInput: params.customInput,
           }),
         },
-        2
+        2,
+        30000
       );
       const data = await res.json().catch(() => null);
       if (res.ok && data && typeof data === 'object') {
@@ -3813,6 +4520,430 @@ class ExamStore {
     this.notify('admin');
   }
 
+  // =========================================================
+  // FIRESTORE CLOUD BACKUP, AUTO-RESTORE & JSON EXPORT/IMPORT
+  // =========================================================
+  private teardownAdminCloudSync() {
+    if (this.cloudMirrorTimer) {
+      clearTimeout(this.cloudMirrorTimer);
+      this.cloudMirrorTimer = null;
+    }
+    if (this.cloudSnapshotUnsub) {
+      try {
+        this.cloudSnapshotUnsub();
+      } catch {
+        // ignore
+      }
+      this.cloudSnapshotUnsub = null;
+    }
+    if (this.cloudAuthUnsub) {
+      try {
+        this.cloudAuthUnsub();
+      } catch {
+        // ignore
+      }
+      this.cloudAuthUnsub = null;
+    }
+    this.cloudSyncInitialized = false;
+    this.cloudAutoRestoreAttempted = false;
+    this.cloudSyncStatus = {
+      connected: false,
+      email: null,
+      lastCloudSyncedAt: null,
+      lastCloudRestoredAt: null,
+      isRestoring: false,
+      isBackingUp: false,
+      message: null,
+      error: null,
+    };
+  }
+
+  private async initAdminCloudSync(): Promise<void> {
+    if (typeof window === 'undefined') return;
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') return;
+    if (this.cloudSyncInitialized) return;
+    this.cloudSyncInitialized = true;
+
+    try {
+      const fb = await loadFirebaseModule();
+      void fb.testFirestoreConnection();
+
+      this.cloudAuthUnsub = fb.onFirebaseAuthChange((user) => {
+        if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+          return;
+        }
+        if (user && user.emailVerified) {
+          this.updateCloudSyncStatus({
+            connected: true,
+            email: user.email || null,
+            error: null,
+          });
+          this.attachFirestoreRealtimeListener(fb);
+          if (!this.cloudAutoRestoreAttempted) {
+            this.cloudAutoRestoreAttempted = true;
+            void this.pullFirestoreBackupIntoState(fb, true);
+          }
+        } else {
+          if (this.cloudSnapshotUnsub) {
+            try {
+              this.cloudSnapshotUnsub();
+            } catch {
+              // ignore
+            }
+            this.cloudSnapshotUnsub = null;
+          }
+          this.updateCloudSyncStatus({
+            connected: false,
+            email: null,
+          });
+        }
+      });
+    } catch {
+      this.cloudSyncInitialized = false;
+    }
+  }
+
+  private attachFirestoreRealtimeListener(
+    fb: Awaited<ReturnType<typeof loadFirebaseModule>>
+  ) {
+    if (this.cloudSnapshotUnsub) return;
+    this.cloudSnapshotUnsub = fb.listenToFirestoreSyncState((remoteState, updatedAt) => {
+      if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') return;
+      if (!hasCollectionRecords(remoteState)) return;
+
+      const localHasRecords = hasCollectionRecords(this.state);
+      const localAdminTs = Number(this.state.adminUpdatedAt || 0);
+      const remoteAdminTs = Number(remoteState.adminUpdatedAt || updatedAt || 0);
+
+      if (!localHasRecords || remoteAdminTs > localAdminTs) {
+        void this.applyRestoredSnapshot(remoteState, true);
+      }
+    });
+  }
+
+  private async pullFirestoreBackupIntoState(
+    fb: Awaited<ReturnType<typeof loadFirebaseModule>>,
+    silentIfEmpty: boolean
+  ): Promise<{
+    ok: boolean;
+    status: string;
+    counts?: PlatformDataCounts;
+    updatedAt?: number;
+    message?: string;
+    error?: string;
+  }> {
+    this.updateCloudSyncStatus({ isRestoring: true, error: null });
+    try {
+      const res = await fb.fetchFirestoreSyncStateDetailed();
+      if (res.status !== 'found') {
+        this.updateCloudSyncStatus({
+          isRestoring: false,
+          error: silentIfEmpty && res.status === 'empty' ? null : res.errorMessage,
+          message:
+            silentIfEmpty && res.status === 'empty'
+              ? 'Connected to Firestore Cloud. No prior cloud snapshot found yet—new changes will back up automatically.'
+              : null,
+        });
+        return {
+          ok: false,
+          status: res.status,
+          error: res.errorMessage,
+        };
+      }
+
+      const counts = summarizePlatformDataCounts(res.state);
+      if (counts.total === 0) {
+        const msg =
+          'Cloud backup document exists in Firestore, but it currently contains 0 students, subjects, exams, questions, or attempts.';
+        this.updateCloudSyncStatus({
+          isRestoring: false,
+          message: msg,
+          error: null,
+        });
+        return {
+          ok: false,
+          status: 'empty',
+          counts,
+          updatedAt: res.updatedAt,
+          error: msg,
+        };
+      }
+
+      await this.applyRestoredSnapshot(res.state, true);
+      const summary = formatPlatformCountsSummary(counts);
+      const msg = `Restored ${summary} from Firestore Cloud Backup and synced to server.`;
+      this.updateCloudSyncStatus({
+        isRestoring: false,
+        connected: true,
+        email: res.email || this.cloudSyncStatus.email,
+        lastCloudRestoredAt: Date.now(),
+        lastCloudSyncedAt: res.updatedAt,
+        message: msg,
+        error: null,
+      });
+      return {
+        ok: true,
+        status: 'found',
+        counts,
+        updatedAt: res.updatedAt,
+        message: msg,
+      };
+    } catch (err: any) {
+      const errMsg = err?.message || 'Failed to restore data from Firestore Cloud.';
+      this.updateCloudSyncStatus({
+        isRestoring: false,
+        error: errMsg,
+      });
+      return {
+        ok: false,
+        status: 'error',
+        error: errMsg,
+      };
+    }
+  }
+
+  private async applyRestoredSnapshot(
+    snapshotState: Partial<ExamStoreState>,
+    syncToExpressServer: boolean
+  ): Promise<void> {
+    if (!snapshotState || typeof snapshotState !== 'object') return;
+    // Merge restored snapshot into current state without letting an empty local server
+    // timestamp suppress restored records.
+    const merged = mergeSharedPlatformState(
+      {
+        ...this.state,
+        deletedIds: this.state.deletedIds || [],
+        deletedTimestamps: this.state.deletedTimestamps || {},
+      },
+      snapshotState
+    );
+    const nextAdminTs = Math.max(
+      this.nextTimestamp(),
+      Number(merged.adminUpdatedAt || 0) + 1
+    );
+
+    this.isApplyingRemote = true;
+    this.state = {
+      ...this.state,
+      ...merged,
+      adminUpdatedAt: nextAdminTs,
+      settingsUpdatedAt: Math.max(
+        Number(this.state.settingsUpdatedAt || 0),
+        Number(merged.settingsUpdatedAt || 0)
+      ),
+      templateUpdatedAt: Math.max(
+        Number(this.state.templateUpdatedAt || 0),
+        Number(merged.templateUpdatedAt || 0)
+      ),
+    };
+    this.saveToStorage();
+    this.emitListeners();
+    this.isApplyingRemote = false;
+
+    if (syncToExpressServer && this.hasActiveAdminAuth()) {
+      await this.pushStateToRemote('admin');
+    }
+  }
+
+  private scheduleCloudFirestoreMirror() {
+    if (typeof window === 'undefined') return;
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') return;
+    if (!this.cloudSyncStatus.connected) return;
+    // CRITICAL SAFETY GUARD: Never automatically overwrite Firestore with an empty container state
+    if (!hasCollectionRecords(this.state)) return;
+
+    if (this.cloudMirrorTimer) {
+      clearTimeout(this.cloudMirrorTimer);
+    }
+    this.cloudMirrorTimer = setTimeout(() => {
+      this.cloudMirrorTimer = null;
+      void this.mirrorCurrentStateToFirestoreBackground();
+    }, 1500);
+  }
+
+  private async mirrorCurrentStateToFirestoreBackground(): Promise<void> {
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') return;
+    if (!hasCollectionRecords(this.state)) return;
+    try {
+      const fb = await loadFirebaseModule();
+      const user = fb.getCurrentFirebaseUser();
+      if (!user || !user.emailVerified) return;
+      const pushRes = await fb.pushFirestoreSyncStateDetailed(this.getSharedPayload());
+      if (pushRes.ok) {
+        this.updateCloudSyncStatus({
+          connected: true,
+          email: pushRes.email || user.email || null,
+          lastCloudSyncedAt: pushRes.updatedAt,
+          error: null,
+        });
+      }
+    } catch {
+      // keep silent in background; manual backup surfaces explicit diagnostics
+    }
+  }
+
+  public async restoreFromFirestoreCloud(
+    forceAccountPicker = false
+  ): Promise<{
+    ok: boolean;
+    status?: string;
+    counts?: PlatformDataCounts;
+    updatedAt?: number;
+    message?: string;
+    error?: string;
+  }> {
+    if (typeof window === 'undefined') {
+      return { ok: false, error: 'Cloud restore is only available in the browser.' };
+    }
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator login is required to restore cloud data.' };
+    }
+    this.updateCloudSyncStatus({ isRestoring: true, error: null, message: null });
+    try {
+      const fb = await loadFirebaseModule();
+      const user = await fb.signInWithGoogleForCloudSync(forceAccountPicker);
+      this.updateCloudSyncStatus({
+        connected: Boolean(user?.emailVerified),
+        email: user?.email || null,
+      });
+      this.attachFirestoreRealtimeListener(fb);
+      this.cloudAutoRestoreAttempted = true;
+      return await this.pullFirestoreBackupIntoState(fb, false);
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      let friendly = err?.message || 'Google Sign-In failed.';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        friendly = 'Google sign-in popup was closed before completing cloud restore.';
+      } else if (code === 'auth/popup-blocked') {
+        friendly =
+          'Browser blocked the Google sign-in popup. Please allow popups for this site and click Restore again.';
+      }
+      this.updateCloudSyncStatus({
+        isRestoring: false,
+        error: friendly,
+      });
+      return { ok: false, error: friendly };
+    }
+  }
+
+  public async backupToFirestoreCloud(
+    forceAccountPicker = false
+  ): Promise<{
+    ok: boolean;
+    message?: string;
+    error?: string;
+    updatedAt?: number;
+  }> {
+    if (typeof window === 'undefined') {
+      return { ok: false, error: 'Cloud backup is only available in the browser.' };
+    }
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator login is required to back up cloud data.' };
+    }
+    this.updateCloudSyncStatus({ isBackingUp: true, error: null, message: null });
+    try {
+      const fb = await loadFirebaseModule();
+      const user = await fb.signInWithGoogleForCloudSync(forceAccountPicker);
+      this.attachFirestoreRealtimeListener(fb);
+
+      // Protect existing cloud backup from being overwritten by an empty local container
+      if (!hasCollectionRecords(this.state)) {
+        const existingCloud = await fb.fetchFirestoreSyncStateDetailed();
+        if (existingCloud.status === 'found' && hasCollectionRecords(existingCloud.state)) {
+          const existingCounts = summarizePlatformDataCounts(existingCloud.state);
+          const guardMsg = `Stopped empty backup to protect your existing cloud data (${formatPlatformCountsSummary(
+            existingCounts
+          )}). Click "Restore Last Data from Firestore" instead.`;
+          this.updateCloudSyncStatus({
+            isBackingUp: false,
+            connected: true,
+            email: user?.email || null,
+            error: guardMsg,
+          });
+          return { ok: false, error: guardMsg };
+        }
+      }
+
+      const pushRes = await fb.pushFirestoreSyncStateDetailed(this.getSharedPayload());
+      if (!pushRes.ok) {
+        this.updateCloudSyncStatus({
+          isBackingUp: false,
+          connected: Boolean(user?.emailVerified),
+          email: user?.email || null,
+          error: pushRes.errorMessage,
+        });
+        return { ok: false, error: pushRes.errorMessage };
+      }
+
+      const counts = summarizePlatformDataCounts(this.state);
+      const msg = `Backed up ${formatPlatformCountsSummary(counts)} to Firestore Cloud (${Math.max(
+        1,
+        Math.round(pushRes.byteLength / 1024)
+      )} KB). Future changes will auto-sync.`;
+      this.updateCloudSyncStatus({
+        isBackingUp: false,
+        connected: true,
+        email: pushRes.email || user?.email || null,
+        lastCloudSyncedAt: pushRes.updatedAt,
+        message: msg,
+        error: null,
+      });
+      return { ok: true, message: msg, updatedAt: pushRes.updatedAt };
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      let friendly = err?.message || 'Failed to back up data to Firestore Cloud.';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        friendly = 'Google sign-in popup was closed before completing cloud backup.';
+      } else if (code === 'auth/popup-blocked') {
+        friendly =
+          'Browser blocked the Google sign-in popup. Please allow popups for this site and click Backup again.';
+      }
+      this.updateCloudSyncStatus({
+        isBackingUp: false,
+        error: friendly,
+      });
+      return { ok: false, error: friendly };
+    }
+  }
+
+  public exportFullBackupJson(): string {
+    return JSON.stringify(
+      {
+        format: 'examflow-backup-v1',
+        exportedAt: new Date().toISOString(),
+        updatedAt: Date.now(),
+        state: this.getSharedPayload(),
+      },
+      null,
+      2
+    );
+  }
+
+  public async importFullBackupJson(rawJson: string): Promise<{
+    ok: boolean;
+    counts?: PlatformDataCounts;
+    message?: string;
+    error?: string;
+  }> {
+    if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
+      return { ok: false, error: 'Administrator login is required to import a backup.' };
+    }
+    const parsedResult = parseBackupSnapshotPayload(rawJson);
+    if (!parsedResult.ok || !parsedResult.state) {
+      return { ok: false, error: parsedResult.error || 'Invalid backup file format.' };
+    }
+
+    await this.applyRestoredSnapshot(parsedResult.state, true);
+    const counts = summarizePlatformDataCounts(parsedResult.state);
+    const msg = `Restored ${formatPlatformCountsSummary(counts)} from backup file and synced to server.`;
+    this.updateCloudSyncStatus({
+      message: msg,
+      error: null,
+      lastCloudRestoredAt: Date.now(),
+    });
+    return { ok: true, counts, message: msg };
+  }
+
   public resetToDefaultDemoData() {
     if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
       return;
@@ -3823,4 +4954,49 @@ class ExamStore {
   }
 }
 
+export function parseBackupSnapshotPayload(rawJson: string): {
+  ok: boolean;
+  state?: Partial<ExamStoreState>;
+  error?: string;
+} {
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, error: 'Backup JSON must be an object.' };
+    }
+    const candidate: Record<string, any> =
+      parsed.state && typeof parsed.state === 'object' ? parsed.state : parsed;
+
+    const hasRecognizedKey = [
+      'students',
+      'subjects',
+      'exams',
+      'questions',
+      'attempts',
+      'certificates',
+      'violations',
+      'settings',
+    ].some((key) => key in candidate);
+
+    if (!hasRecognizedKey) {
+      return {
+        ok: false,
+        error:
+          'This file does not look like an ExamFlow backup (missing students, subjects, exams, or questions).',
+      };
+    }
+
+    return {
+      ok: true,
+      state: candidate as Partial<ExamStoreState>,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Could not read JSON file. Please select a valid ExamFlow .json backup file.',
+    };
+  }
+}
+
 export const examStore = new ExamStore();
+

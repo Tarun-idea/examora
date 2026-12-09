@@ -81,14 +81,25 @@ export function maskEmailAddress(email: string): string {
   return `${visible}***${domain}`;
 }
 
+function escapeEmailHtml(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function encodeMimeMessageBase64Url(
   to: string,
   subject: string,
   htmlBody: string
 ): string {
-  const encodedSubject = Buffer.from(subject, 'utf8').toString('base64');
+  const safeTo = String(to || '').replace(/[\r\n]+/g, '').trim();
+  const safeSubject = String(subject || '').replace(/[\r\n]+/g, ' ').trim();
+  const encodedSubject = Buffer.from(safeSubject, 'utf8').toString('base64');
   const mimeMessage = [
-    `To: ${to}`,
+    `To: ${safeTo}`,
     `Subject: =?utf-8?B?${encodedSubject}?=`,
     'MIME-Version: 1.0',
     'Content-Type: text/html; charset="UTF-8"',
@@ -104,20 +115,22 @@ function encodeMimeMessageBase64Url(
 }
 
 function buildOtpEmailHtml(recipientEmail: string, otpCode: string): string {
+  const safeEmail = escapeEmailHtml(recipientEmail);
+  const safeOtp = escapeEmailHtml(otpCode);
   return `
     <div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; max-width: 520px; margin: 0 auto; padding: 28px; border-radius: 16px; border: 1px solid #DCE7FF; background-color: #F8FAFF; color: #0B1B3D;">
       <div style="font-size: 20px; font-weight: 800; color: #4F46E5; margin-bottom: 8px;">
         ExamFlow Administrator Password Reset
       </div>
       <p style="font-size: 14px; color: #334155; line-height: 1.6; margin-bottom: 18px;">
-        A password reset was requested for the ExamFlow Administrator account associated with <strong>${recipientEmail}</strong>.
+        A password reset was requested for the ExamFlow Administrator account associated with <strong>${safeEmail}</strong>.
       </p>
       <div style="background-color: #FFFFFF; border: 2px solid #4F46E5; border-radius: 12px; padding: 18px; text-align: center; margin-bottom: 18px;">
         <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #64748B; font-weight: 700; margin-bottom: 6px;">
           One-Time Verification Code
         </div>
         <div style="font-size: 34px; font-weight: 900; letter-spacing: 8px; color: #1E1B4B; font-family: monospace;">
-          ${otpCode}
+          ${safeOtp}
         </div>
       </div>
       <p style="font-size: 12px; color: #64748B; line-height: 1.5; margin: 0;">
@@ -1315,6 +1328,19 @@ export function isHashedStudentPassword(value?: string): boolean {
   return typeof value === 'string' && SCRYPT_STUDENT_REGEX.test(value.trim());
 }
 
+function scryptAsync(
+  password: string,
+  salt: string,
+  keylen: number
+): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
 export function hashStudentPassword(plainOrHash: string): string {
   const clean = String(plainOrHash || '').trim();
   if (!clean) return '';
@@ -1323,6 +1349,19 @@ export function hashStudentPassword(plainOrHash: string): string {
   }
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(clean, salt, 32).toString('hex');
+  return `${SCRYPT_STUDENT_PREFIX}${salt}$${derived}`;
+}
+
+export async function hashStudentPasswordAsync(
+  plainOrHash: string
+): Promise<string> {
+  const clean = String(plainOrHash || '').trim();
+  if (!clean) return '';
+  if (isHashedStudentPassword(clean)) {
+    return clean;
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = (await scryptAsync(clean, salt, 32)).toString('hex');
   return `${SCRYPT_STUDENT_PREFIX}${salt}$${derived}`;
 }
 
@@ -1340,6 +1379,42 @@ export function verifyStudentPassword(
     if (!match) return false;
     const [, salt, expectedHex] = match;
     const candidateHex = crypto.scryptSync(cleanCandidate, salt, 32).toString('hex');
+    return timingSafeHexEquals(candidateHex, expectedHex);
+  }
+
+  // Legacy plaintext (before migration) or brand-new student defaulting to studentId
+  const expectedPlain = stored || String(studentId || '').trim();
+  if (!expectedPlain) return false;
+  try {
+    const bufA = Buffer.from(cleanCandidate, 'utf8');
+    const bufB = Buffer.from(expectedPlain, 'utf8');
+    if (bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB)) {
+      return true;
+    }
+    // Allow case-insensitive match ONLY when student has no custom password and uses their Student ID
+    if (!stored && cleanCandidate.toLowerCase() === expectedPlain.toLowerCase()) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyStudentPasswordAsync(
+  candidate: string,
+  storedHashOrPlain: string | undefined,
+  studentId: string
+): Promise<boolean> {
+  const cleanCandidate = String(candidate || '').trim();
+  if (!cleanCandidate) return false;
+
+  const stored = String(storedHashOrPlain || '').trim();
+  if (stored && isHashedStudentPassword(stored)) {
+    const match = stored.match(SCRYPT_STUDENT_REGEX);
+    if (!match) return false;
+    const [, salt, expectedHex] = match;
+    const candidateHex = (await scryptAsync(cleanCandidate, salt, 32)).toString('hex');
     return timingSafeHexEquals(candidateHex, expectedHex);
   }
 
@@ -1409,13 +1484,63 @@ export class SlidingWindowRateLimiter {
     this.windowMs = windowMs;
   }
 
-  public check(key: string): { allowed: boolean; retryAfterSec: number } {
-    const now = Date.now();
+  private pruneExpired(now: number) {
     if (this.buckets.size > 5000) {
       for (const [k, b] of this.buckets.entries()) {
         if (b.resetAt <= now) this.buckets.delete(k);
       }
+      // Hard cap to prevent unbounded memory growth under randomized-key spray attacks
+      if (this.buckets.size > 10000) {
+        const overflow = this.buckets.size - 8000;
+        let removed = 0;
+        for (const k of this.buckets.keys()) {
+          this.buckets.delete(k);
+          removed += 1;
+          if (removed >= overflow) break;
+        }
+      }
     }
+  }
+
+  /**
+   * Read-only inspection: checks whether the key has already exhausted its quota
+   * without incrementing the counter.
+   */
+  public isBlocked(key: string): { allowed: boolean; retryAfterSec: number } {
+    const now = Date.now();
+    this.pruneExpired(now);
+    const existing = this.buckets.get(key);
+    if (!existing || existing.resetAt <= now) {
+      if (existing) this.buckets.delete(key);
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (existing.count >= this.maxRequests) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)),
+      };
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  /**
+   * Explicitly records one event (such as a failed login attempt) against the key
+   * and returns whether the key remains within its allowed window.
+   */
+  public record(key: string): { allowed: boolean; retryAfterSec: number } {
+    return this.check(key);
+  }
+
+  /**
+   * Clears the rate-limit bucket for a key (e.g., after a successful student sign-in).
+   */
+  public reset(key: string): void {
+    this.buckets.delete(key);
+  }
+
+  public check(key: string): { allowed: boolean; retryAfterSec: number } {
+    const now = Date.now();
+    this.pruneExpired(now);
     const existing = this.buckets.get(key);
     if (!existing || existing.resetAt <= now) {
       this.buckets.set(key, { count: 1, resetAt: now + this.windowMs });

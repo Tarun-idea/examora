@@ -1202,7 +1202,7 @@ export const QuestionPaperImportModal: React.FC<
                             })
                           }
                           placeholder="Example starter code template (reads input, leaves // TODO for student logic)..."
-                          className="w-full p-2.5 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs focus:outline-none"
+                          className="code-editor-input w-full p-2.5 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs focus:outline-none"
                         />
                       </div>
                     </div>
@@ -1373,14 +1373,14 @@ export const QuestionPaperImportModal: React.FC<
               </div>
             ) : (
               /* Simulated Student Post-Publish View */
-              <div className="rounded-2xl border border-purple-500/30 bg-[#0B1426] p-4 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-500/25 pb-3">
+              <div className="rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30 bg-[#FAF9F7] dark:bg-[#0B1426] p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4E1DA] dark:border-purple-500/25 pb-3">
                   <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-lg bg-red-600/20 border border-red-400/40 text-red-300 text-[11px] font-mono font-bold flex items-center gap-1">
+                    <span className="px-2.5 py-1 rounded-lg bg-red-50 dark:bg-red-600/20 border border-red-200 dark:border-red-400/40 text-red-700 dark:text-red-300 text-[11px] font-mono font-bold flex items-center gap-1">
                       <Lock className="w-3 h-3" />
                       STRICT LOCKDOWN ACTIVE (STUDENT VIEW AFTER PUBLISH)
                     </span>
-                    <span className="text-xs font-extrabold text-white">
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white">
                       {targetExam?.title}
                     </span>
                   </div>
@@ -1392,8 +1392,8 @@ export const QuestionPaperImportModal: React.FC<
                         onClick={() => setPreviewStudentIdx(idx)}
                         className={`w-7 h-7 rounded-lg font-mono text-xs font-bold cursor-pointer ${
                           idx === safePreviewIdx
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-slate-800 text-slate-300'
+                            ? 'bg-[#7C3AED] dark:bg-blue-600 text-white'
+                            : 'bg-[#F3F1EC] dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                         }`}
                       >
                         {idx + 1}
@@ -1496,7 +1496,7 @@ export const QuestionPaperImportModal: React.FC<
                           </div>
                         )}
 
-                        <div className="p-3 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs">
+                        <div className="code-editor-dark p-3 rounded-xl bg-[#070E22] text-emerald-400 font-mono text-xs">
                           <div className="text-slate-400">
                             // Student Starter Code Template (
                             {activeDraftQ.programmingLanguage.toUpperCase()}) —

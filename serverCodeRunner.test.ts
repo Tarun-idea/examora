@@ -338,3 +338,180 @@ void main() {
   assert.equal(outcome.passedCount, 2);
   assert.match(outcome.compilerLabel, /C\+\+23 Native/);
 });
+
+test('All 6 compilers: Python stdlib imports, JS/TS input + /dev/stdin, C++ std::remove, SQL, and sandbox escapes', async () => {
+  resetDetectedToolchainsCache();
+
+  // 1. Python 3 stdlib package imports (re, json, collections, statistics, decimal, fractions, typing, dataclasses, csv, base64)
+  const pyStdlib = await runCodeAgainstTestCases(
+    `import re, json, collections, statistics, decimal, fractions, typing, dataclasses, csv, base64, heapq, itertools
+nums = [int(x) for x in re.findall(r'-?\\d+', input())]
+print(json.dumps({"sum": sum(nums), "mean": int(statistics.mean(nums))}))`,
+    'python',
+    [{ id: 'py-1', input: '10, 20, 30', expectedOutput: '{"sum": 60, "mean": 20}', isHidden: false }],
+    10,
+    false
+  );
+  assert.equal(pyStdlib.compiled, true, pyStdlib.compilationError);
+  assert.equal(pyStdlib.passedCount, 1, JSON.stringify(pyStdlib.results));
+
+  // Python sandbox must STILL block listing host directories outside tmpDir/stdlib
+  const pyEscape = await runCodeWithCustomInput(
+    `import os\nprint(os.listdir('/'))`,
+    'python',
+    ''
+  );
+  assert.equal(pyEscape.compiled, false);
+  assert.match(pyEscape.compilationError || '', /Sandbox Security Restriction/i);
+
+  // Even dynamic getattr(os, 'listdir')('/') is blocked by the runtime audit hook
+  const pyAuditEscape = await runCodeWithCustomInput(
+    `import os\nfn = getattr(os, 'list' + 'dir')\nprint(fn('/'))`,
+    'python',
+    ''
+  );
+  assert.notEqual(pyAuditEscape.exitCode, 0);
+  assert.match(pyAuditEscape.stderr || '', /Sandbox Security Restriction/i);
+
+  // 2. JavaScript: INPUT, lowercase input, and fs.readFileSync('/dev/stdin')
+  const jsLowerInput = await runCodeAgainstTestCases(
+    `const [a, b] = input.trim().split(/\\s+/).map(Number);\nconsole.log(a + b);`,
+    'javascript',
+    [{ id: 'js-1', input: '14 28', expectedOutput: '42', isHidden: false }],
+    10,
+    false
+  );
+  assert.equal(jsLowerInput.compiled, true, jsLowerInput.compilationError);
+  assert.equal(jsLowerInput.passedCount, 1, JSON.stringify(jsLowerInput.results));
+
+  const jsDevStdin = await runCodeAgainstTestCases(
+    `const fs = require('fs');\nconst [a, b] = fs.readFileSync('/dev/stdin', 'utf8').trim().split(/\\s+/).map(Number);\nconsole.log(a * b);`,
+    'javascript',
+    [{ id: 'js-2', input: '6 7', expectedOutput: '42', isHidden: false }],
+    10,
+    false
+  );
+  assert.equal(jsDevStdin.compiled, true, jsDevStdin.compilationError);
+  assert.equal(jsDevStdin.passedCount, 1, JSON.stringify(jsDevStdin.results));
+
+  // JS sandbox must STILL block reading host files outside tmpDir
+  const jsEscape = await runCodeWithCustomInput(
+    `const fs = require('fs');\nconsole.log(fs.readFileSync('/app/applet/package.json', 'utf8'));`,
+    'javascript',
+    ''
+  );
+  assert.notEqual(jsEscape.exitCode, 0);
+  assert.match(jsEscape.stderr || '', /ERR_ACCESS_DENIED|restricted/i);
+
+  // 3. TypeScript: lowercase input + shadowing + types
+  const tsLowerInput = await runCodeAgainstTestCases(
+    `const nums: number[] = input.trim().split(/\\s+/).map(Number);\nconsole.log(nums[0] + nums[1]);`,
+    'typescript',
+    [{ id: 'ts-1', input: '19 23', expectedOutput: '42', isHidden: false }],
+    10,
+    false
+  );
+  assert.equal(tsLowerInput.compiled, true, tsLowerInput.compilationError);
+  assert.equal(tsLowerInput.passedCount, 1, JSON.stringify(tsLowerInput.results));
+
+  // 4. C++ STL std::remove() must NOT trigger false-positive filesystem restriction
+  const cppStdRemove = await runCodeAgainstTestCases(
+    `#include <iostream>\n#include <string>\n#include <algorithm>\nusing namespace std;\nint main() {\n  string s;\n  cin >> s;\n  s.erase(std::remove(s.begin(), s.end(), 'a'), s.end());\n  cout << s;\n  return 0;\n}`,
+    'cpp',
+    [{ id: 'cpp-1', input: 'banana', expectedOutput: 'bnn', isHidden: false }],
+    10,
+    false
+  );
+  assert.equal(cppStdRemove.compiled, true, cppStdRemove.compilationError);
+  assert.equal(cppStdRemove.passedCount, 1, JSON.stringify(cppStdRemove.results));
+
+  // Bare C remove("/tmp/foo") must STILL be blocked
+  const cRemoveEscape = await runCodeWithCustomInput(
+    `#include <stdio.h>\nint main(){ remove("/tmp/foo"); return 0; }`,
+    'c',
+    ''
+  );
+  assert.equal(cRemoveEscape.compiled, false);
+  assert.match(cRemoveEscape.compilationError || '', /Sandbox Security Restriction/i);
+
+  // 5. SQL: input_values + CREATE/INSERT/SELECT
+  const sqlRes = await runCodeAgainstTestCases(
+    `SELECT CAST(SUM(num) AS INTEGER) FROM input_values;`,
+    'sql',
+    [{ id: 'sql-1', input: '15 27', expectedOutput: '42', isHidden: false }],
+    10,
+    false
+  );
+  assert.equal(sqlRes.compiled, true, sqlRes.compilationError);
+  assert.equal(sqlRes.passedCount, 1, JSON.stringify(sqlRes.results));
+
+  // 6. C++ JSCPP fallback <algorithm> sort/min/max/reverse
+  configureToolchainsForTests({ candidates: { c: [], cpp: [], python: [] } });
+  try {
+    const fallbackAlgo = await runCodeAgainstTestCases(
+      `#include <iostream>\n#include <algorithm>\nusing namespace std;\nint main(){ int a[3]={9,1,5}; sort(a, a+3); cout << a[0] << " " << a[1] << " " << a[2]; return 0; }`,
+      'cpp',
+      [{ id: 'fb-1', input: '', expectedOutput: '1 5 9', isHidden: false }],
+      10,
+      false
+    );
+    assert.equal(fallbackAlgo.compiled, true, fallbackAlgo.compilationError);
+    assert.equal(fallbackAlgo.passedCount, 1, JSON.stringify(fallbackAlgo.results));
+  } finally {
+    resetDetectedToolchainsCache();
+  }
+});
+
+test('Security hardening: JS/TS blocks obfuscated network/module bypasses and Pyodide blocks JS bridge escapes', async () => {
+  resetDetectedToolchainsCache();
+
+  // 1. JS/TS: obfuscated require('ht' + 'tp') must be blocked at runtime by Module._load allowlist
+  const jsHttpBypass = await runCodeWithCustomInput(
+    `const m = require('ht' + 'tp'); console.log(typeof m);`,
+    'javascript',
+    ''
+  );
+  assert.notEqual(jsHttpBypass.exitCode, 0);
+  assert.match(jsHttpBypass.stderr || '', /Sandbox Security Restriction/i);
+
+  // 2. JS/TS: obfuscated globalThis['fe' + 'tch'] and process['getBuiltin' + 'Module'] must be undefined
+  const jsNetGlobals = await runCodeWithCustomInput(
+    `console.log(typeof globalThis['fe' + 'tch'], typeof process['getBuiltin' + 'Module']);`,
+    'javascript',
+    ''
+  );
+  assert.equal(jsNetGlobals.exitCode, 0, jsNetGlobals.stderr);
+  assert.equal(jsNetGlobals.stdout.trim(), 'undefined undefined');
+
+  // 3. Python (Pyodide WASM fallback): static + dynamic JS-bridge imports and sys.modules['js'] must be blocked
+  configureToolchainsForTests({ candidates: { c: [], cpp: [], python: [] } });
+  try {
+    const pyStaticBridge = await runCodeWithCustomInput(
+      `import js\nprint(js)`,
+      'python',
+      ''
+    );
+    assert.equal(pyStaticBridge.compiled, false);
+    assert.match(pyStaticBridge.compilationError || '', /Sandbox Security Restriction/i);
+
+    const pyDynamicBridge = await runCodeWithCustomInput(
+      `imp = __builtins__['__imp' + 'ort__']\nmod = imp('j' + 's')\nprint(mod)`,
+      'python',
+      ''
+    );
+    assert.notEqual(pyDynamicBridge.exitCode, 0);
+    assert.match(pyDynamicBridge.stderr || '', /Sandbox Security Restriction/i);
+
+    const pySysModulesCheck = await runCodeWithCustomInput(
+      `import sys\nprint(('j' + 's') in sys.modules, ('pyo' + 'dide_js') in sys.modules)`,
+      'python',
+      ''
+    );
+    assert.equal(pySysModulesCheck.exitCode, 0, pySysModulesCheck.stderr);
+    assert.equal(pySysModulesCheck.stdout.trim(), 'False False');
+  } finally {
+    resetDetectedToolchainsCache();
+  }
+});
+
+

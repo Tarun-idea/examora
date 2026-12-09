@@ -27,12 +27,27 @@
     </noscript>
     <script>
       (function () {
-        document.documentElement.setAttribute('data-ui-theme', 'amethyst-cobalt');
-        document.documentElement.setAttribute('data-theme-mode', 'dark');
-        document.documentElement.classList.add('dark');
+        var pref = 'system';
         try {
-          localStorage.setItem('examflow_ui_theme_preview', 'amethyst-cobalt');
+          var saved = localStorage.getItem('examflow_theme_preference_v1');
+          if (saved === 'light' || saved === 'dark' || saved === 'system') {
+            pref = saved;
+          }
         } catch (e) {}
+        var isDark =
+          pref === 'dark' ||
+          (pref === 'system' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var root = document.documentElement;
+        root.setAttribute('data-ui-theme', isDark ? 'amethyst-cobalt' : 'amethyst-ivory');
+        root.setAttribute('data-theme-mode', isDark ? 'dark' : 'light');
+        root.setAttribute('data-theme-preference', pref);
+        if (isDark) {
+          root.classList.add('dark');
+        } else {
+          root.classList.remove('dark');
+        }
       })();
     </script>
   </head>

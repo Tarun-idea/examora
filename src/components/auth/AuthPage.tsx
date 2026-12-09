@@ -26,6 +26,8 @@ import {
   preloadFirebaseModule,
 } from '../../services/firebaseLoader.ts';
 import { InstitutionalHeaderBrand } from '../common/InstitutionalHeaderBrand.tsx';
+import { ThemeModeToggle } from '../common/ThemeModeToggle.tsx';
+import { useThemeMode } from '../../utils/uiThemes.ts';
 
 function suggestCorrectedEmail(rawEmail: string): string | null {
   const clean = rawEmail.trim().toLowerCase();
@@ -63,6 +65,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onBackToWelcome,
   onSuccess,
 }) => {
+  const { isDarkMode } = useThemeMode();
   const state = examStore.getState();
   const collegeLogoUrl = state.settings.collegeLogoUrl || '';
   const institutionName = state.settings.institutionName;
@@ -415,66 +418,72 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#07081B] text-slate-50 grid grid-cols-1 lg:grid-cols-2">
-      {/* Left Cosmic Branding Pane (Exact Match to Screenshot 3) */}
+    <div className="min-h-screen bg-[#FAF9F7] dark:bg-[#07081B] text-slate-900 dark:text-slate-50 grid grid-cols-1 lg:grid-cols-2 transition-colors duration-200">
+      {/* Left Institutional Branding Pane */}
       <div
-        className="p-8 sm:p-12 lg:p-14 border-b lg:border-b-0 lg:border-r border-purple-500/25 flex flex-col justify-between gap-10"
+        className="p-8 sm:p-12 lg:p-14 border-b lg:border-b-0 lg:border-r border-[#E4E1DA] dark:border-purple-500/25 flex flex-col justify-between gap-10"
         style={{
-          background:
-            'radial-gradient(ellipse 80% 55% at 25% 15%, rgba(99, 102, 241, 0.24), transparent 62%), linear-gradient(160deg, #0D1036 0%, #11103E 55%, #0A0D2B 100%)',
+          background: isDarkMode
+            ? 'radial-gradient(ellipse 80% 55% at 25% 15%, rgba(99, 102, 241, 0.24), transparent 62%), linear-gradient(160deg, #0D1036 0%, #11103E 55%, #0A0D2B 100%)'
+            : 'radial-gradient(ellipse 80% 55% at 25% 15%, rgba(124, 58, 237, 0.12), transparent 62%), linear-gradient(160deg, #FFFFFF 0%, #FAF9F7 55%, #F4F1FF 100%)',
         }}
       >
         <div className="space-y-6">
-          <InstitutionalHeaderBrand
-            logoUrl={collegeLogoUrl}
-            arenaSubtitle={institutionName}
-            compact
-          />
+          <div className="flex items-start justify-between gap-3">
+            <InstitutionalHeaderBrand
+              logoUrl={collegeLogoUrl}
+              arenaSubtitle={institutionName}
+              compact
+            />
+            <ThemeModeToggle className="lg:hidden rounded-full" />
+          </div>
 
           <div>
             <button
               type="button"
               onClick={onBackToWelcome}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#161948] hover:bg-[#1E225E] border border-purple-400/35 text-xs font-bold text-slate-100 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#161948] dark:hover:bg-[#1E225E] border border-[#E4E1DA] dark:border-purple-400/35 text-xs font-bold text-slate-700 dark:text-slate-100 transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Welcome Page
             </button>
           </div>
 
-          <div className="border-t border-purple-500/20 pt-8 space-y-6">
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#18164A] border border-purple-400/35 text-xs font-bold text-slate-200">
-              <Zap className="w-3.5 h-3.5 text-cyan-400" />
+          <div className="border-t border-[#E4E1DA] dark:border-purple-500/20 pt-8 space-y-6">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-violet-50 dark:bg-[#18164A] border border-violet-200 dark:border-purple-400/35 text-xs font-bold text-violet-900 dark:text-slate-200">
+              <Zap className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-400" />
               <span>Learn • Practice • Compete</span>
             </div>
 
             <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-black tracking-tight leading-[1.05]">
-              <span className="block text-white">Dream Big.</span>
-              <span className="block bg-gradient-to-r from-[#A855F7] via-[#8B5CF6] to-[#38BDF8] bg-clip-text text-transparent">
+              <span className="block text-slate-900 dark:text-white">
+                Dream Big.
+              </span>
+              <span className="block bg-gradient-to-r from-[#7C3AED] via-[#6366F1] to-[#0891B2] dark:from-[#A855F7] dark:via-[#8B5CF6] dark:to-[#38BDF8] bg-clip-text text-transparent">
                 Crack It.
               </span>
             </h1>
 
-            <p className="text-sm text-slate-300 max-w-md leading-relaxed">
+            <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md leading-relaxed">
               Conduct high-integrity university examinations, coding competitions,
               and real-time evaluations in one unified platform.
             </p>
 
             <div className="space-y-3.5 pt-2">
-              <div className="flex items-center gap-3 text-xs sm:text-sm font-medium text-slate-200">
-                <span className="w-7 h-7 rounded-full bg-purple-500/20 border border-purple-400/40 flex items-center justify-center text-purple-300 shrink-0">
+              <div className="flex items-center gap-3 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200">
+                <span className="w-7 h-7 rounded-full bg-violet-100 dark:bg-purple-500/20 border border-violet-300 dark:border-purple-400/40 flex items-center justify-center text-violet-700 dark:text-purple-300 shrink-0">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 </span>
                 <span>Multiple Question Types (MCQ, Descriptive &amp; Coding)</span>
               </div>
-              <div className="flex items-center gap-3 text-xs sm:text-sm font-medium text-slate-200">
-                <span className="w-7 h-7 rounded-full bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+              <div className="flex items-center gap-3 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200">
+                <span className="w-7 h-7 rounded-full bg-cyan-100 dark:bg-cyan-500/20 border border-cyan-300 dark:border-cyan-400/40 flex items-center justify-center text-cyan-700 dark:text-cyan-300 shrink-0">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 </span>
                 <span>Real-Time Fullscreen &amp; Tab-Switch Monitoring</span>
               </div>
-              <div className="flex items-center gap-3 text-xs sm:text-sm font-medium text-slate-200">
-                <span className="w-7 h-7 rounded-full bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-400 shrink-0">
+              <div className="flex items-center gap-3 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200">
+                <span className="w-7 h-7 rounded-full bg-amber-100 dark:bg-amber-500/20 border border-amber-300 dark:border-amber-400/40 flex items-center justify-center text-amber-700 dark:text-amber-400 shrink-0">
                   <Trophy className="w-3.5 h-3.5" />
                 </span>
                 <span>Instant Evaluation &amp; Verifiable Certificates</span>
@@ -483,11 +492,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           </div>
         </div>
 
-        <div className="border-t border-purple-500/20 pt-6">
-          <div className="rounded-2xl bg-[#0D1033]/85 border border-purple-500/30 p-4 flex items-start gap-3 text-xs text-slate-300 leading-relaxed">
-            <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+        <div className="border-t border-[#E4E1DA] dark:border-purple-500/20 pt-6">
+          <div className="rounded-2xl bg-white/90 dark:bg-[#0D1033]/85 border border-[#E4E1DA] dark:border-purple-500/30 p-4 flex items-start gap-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed shadow-xs dark:shadow-none">
+            <ShieldCheck className="w-4 h-4 text-cyan-700 dark:text-cyan-400 shrink-0 mt-0.5" />
             <span>
-              <strong className="text-white font-bold">
+              <strong className="text-slate-900 dark:text-white font-bold">
                 Role-Restricted Authentication:
               </strong>{' '}
               Only authorized Administrator credentials can access the Admin Console.
@@ -497,499 +506,507 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         </div>
       </div>
 
-      {/* Right Authentication Form Pane (Exact Match to Screenshot 3) */}
-      <div className="p-8 sm:p-12 lg:p-16 bg-[#07081B] flex flex-col items-center justify-center">
-        <div className="w-full max-w-md">
-          {/* Centered Icon + Heading */}
-          <div className="flex flex-col items-center text-center mb-7">
-            <div className="w-14 h-14 rounded-2xl bg-[#181442] border border-purple-400/40 shadow-[0_0_24px_rgba(124,58,237,0.35)] flex items-center justify-center text-purple-300 mb-4">
-              <GraduationCap className="w-7 h-7" />
+      {/* Right Authentication Form Pane */}
+      <div className="p-8 sm:p-12 lg:p-16 bg-[#FAF9F7] dark:bg-[#07081B] flex flex-col relative">
+        <div className="hidden lg:flex justify-end mb-4">
+          <ThemeModeToggle className="rounded-full" />
+        </div>
+
+        <div className="flex-1 flex flex-col items-center justify-center">
+          <div className="w-full max-w-md bg-white dark:bg-transparent border border-[#E4E1DA] dark:border-transparent rounded-3xl p-6 sm:p-8 dark:p-0 shadow-sm dark:shadow-none">
+            {/* Centered Icon + Heading */}
+            <div className="flex flex-col items-center text-center mb-7">
+              <div className="w-14 h-14 rounded-2xl bg-violet-50 dark:bg-[#181442] border border-violet-200 dark:border-purple-400/40 shadow-sm dark:shadow-[0_0_24px_rgba(124,58,237,0.35)] flex items-center justify-center text-violet-700 dark:text-purple-300 mb-4">
+                <GraduationCap className="w-7 h-7" />
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                {role === 'admin' && needsInitialSetup
+                  ? 'Set Up Admin Security'
+                  : forgotStep !== 'none'
+                  ? 'Administrator Password Reset'
+                  : 'Welcome Back!'}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1.5">
+                {role === 'admin'
+                  ? needsInitialSetup
+                    ? 'Create your private Administrator password to secure ExamFlow'
+                    : 'Enter your Administrator username or email and password'
+                  : 'Enter your registered Student ID and password'}
+              </p>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-              {role === 'admin' && needsInitialSetup
-                ? 'Set Up Admin Security'
-                : forgotStep !== 'none'
-                ? 'Administrator Password Reset'
-                : 'Welcome Back!'}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-400 mt-1.5">
-              {role === 'admin'
-                ? needsInitialSetup
-                  ? 'Create your private Administrator password to secure ExamFlow'
-                  : 'Enter your Administrator username or email and password'
-                : 'Enter your registered Student ID and password'}
-            </p>
-          </div>
 
-          {/* Segmented Role Switcher */}
-          <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#0D102D] rounded-2xl border border-purple-500/30">
-            <button
-              type="button"
-              onClick={() => handleRoleSwitch('admin')}
-              className={`flex items-center justify-center gap-2.5 py-3 px-3 rounded-xl text-left transition-all cursor-pointer ${
-                role === 'admin'
-                  ? 'bg-gradient-to-r from-[#8B5CF6] to-[#6366F1] text-white shadow-[0_0_22px_-3px_rgba(124,58,237,0.65)]'
-                  : 'text-slate-300 hover:text-white hover:bg-purple-500/10'
-              }`}
-            >
-              <Settings className="w-4 h-4 shrink-0" />
-              <div>
-                <div className="text-xs font-extrabold leading-none">Admin</div>
-                <div className={`text-[10px] mt-1 leading-none ${role === 'admin' ? 'text-purple-100' : 'text-slate-400'}`}>
-                  Manage Exams
+            {/* Segmented Role Switcher */}
+            <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#F3F1EC] dark:bg-[#0D102D] rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30">
+              <button
+                type="button"
+                onClick={() => handleRoleSwitch('admin')}
+                className={`flex items-center justify-center gap-2.5 py-3 px-3 rounded-xl text-left transition-all cursor-pointer ${
+                  role === 'admin'
+                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] text-white shadow-md shadow-violet-600/20 dark:shadow-[0_0_22px_-3px_rgba(124,58,237,0.65)]'
+                    : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-violet-500/10'
+                }`}
+              >
+                <Settings className="w-4 h-4 shrink-0" />
+                <div>
+                  <div className="text-xs font-extrabold leading-none">Admin</div>
+                  <div className={`text-[10px] mt-1 leading-none ${role === 'admin' ? 'text-purple-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                    Manage Exams
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => handleRoleSwitch('student')}
-              className={`flex items-center justify-center gap-2.5 py-3 px-3 rounded-xl text-left transition-all cursor-pointer ${
-                role === 'student'
-                  ? 'bg-gradient-to-r from-[#8B5CF6] to-[#6366F1] text-white shadow-[0_0_22px_-3px_rgba(124,58,237,0.65)]'
-                  : 'text-slate-300 hover:text-white hover:bg-purple-500/10'
-              }`}
-            >
-              <UserCheck className="w-4 h-4 shrink-0" />
-              <div>
-                <div className="text-xs font-extrabold leading-none">Student</div>
-                <div className={`text-[10px] mt-1 leading-none ${role === 'student' ? 'text-purple-100' : 'text-slate-400'}`}>
-                  Take Exams
+              <button
+                type="button"
+                onClick={() => handleRoleSwitch('student')}
+                className={`flex items-center justify-center gap-2.5 py-3 px-3 rounded-xl text-left transition-all cursor-pointer ${
+                  role === 'student'
+                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] text-white shadow-md shadow-violet-600/20 dark:shadow-[0_0_22px_-3px_rgba(124,58,237,0.65)]'
+                    : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-violet-500/10'
+                }`}
+              >
+                <UserCheck className="w-4 h-4 shrink-0" />
+                <div>
+                  <div className="text-xs font-extrabold leading-none">Student</div>
+                  <div className={`text-[10px] mt-1 leading-none ${role === 'student' ? 'text-purple-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                    Take Exams
+                  </div>
                 </div>
-              </div>
-            </button>
-          </div>
+              </button>
+            </div>
 
-              {error && (
-                <div className="mt-5 p-3.5 rounded-xl bg-red-500/12 border border-red-500/35 text-red-200 text-xs font-medium flex items-start justify-between gap-2.5">
-                  <div className="flex items-start gap-2.5">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
-                    <span>{error}</span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Dismiss error"
-                    onClick={() => setError(null)}
-                    className="text-red-300/80 hover:text-white p-0.5 rounded cursor-pointer shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {otpSuccessMsg && (
-                <div className="mt-5 p-3.5 rounded-xl bg-emerald-500/12 border border-emerald-500/35 text-emerald-200 text-xs font-medium flex items-start justify-between gap-2.5">
-                  <div className="flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
-                    <span>{otpSuccessMsg}</span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Dismiss notice"
-                    onClick={() => setOtpSuccessMsg(null)}
-                    className="text-emerald-300/80 hover:text-white p-0.5 rounded cursor-pointer shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {role === 'admin' && needsInitialSetup ? (
-                /* One-Time First-Run Administrator Password Claim Form */
-                <form onSubmit={handleInitialAdminSetup} className="mt-6 space-y-4">
-                  <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/25 text-xs text-slate-200 leading-relaxed flex items-start gap-2.5">
-                    <KeyRound className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>First-Time Security Setup:</strong> Set your private
-                      Administrator password below. It is hashed securely on the
-                      server and never stored in plain text.
-                    </span>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="setup-admin-email"
-                      className="block text-xs font-semibold text-slate-300 mb-1.5"
-                    >
-                      Authorized Admin Email (for Login &amp; Password Reset)
-                    </label>
-                    <input
-                      id="setup-admin-email"
-                      type="email"
-                      required
-                      value={setupEmail}
-                      onChange={(e) => setSetupEmail(e.target.value)}
-                      placeholder="tarunkumarv2008@gmail.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-700 bg-[#0F172A] text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="setup-admin-pass"
-                      className="block text-xs font-semibold text-slate-300 mb-1.5"
-                    >
-                      New Administrator Password (min 8 characters)
-                    </label>
-                    <input
-                      id="setup-admin-pass"
-                      type="password"
-                      required
-                      minLength={8}
-                      value={setupPassword}
-                      onChange={(e) => setSetupPassword(e.target.value)}
-                      placeholder="Create a strong password"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-700 bg-[#0F172A] text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="setup-admin-confirm"
-                      className="block text-xs font-semibold text-slate-300 mb-1.5"
-                    >
-                      Confirm Administrator Password
-                    </label>
-                    <input
-                      id="setup-admin-confirm"
-                      type="password"
-                      required
-                      minLength={8}
-                      value={setupConfirmPassword}
-                      onChange={(e) => setSetupConfirmPassword(e.target.value)}
-                      placeholder="Re-enter your password"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-700 bg-[#0F172A] text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="w-full py-3 px-6 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    {isSubmitting
-                      ? 'Securing Administrator Account...'
-                      : 'Save Admin Password & Sign In'}
-                  </button>
-                </form>
-              ) : forgotStep === 'none' ? (
-                /* Standard Login Form */
-                <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-                  <div>
-                    <label
-                      htmlFor="auth-identifier"
-                      className="block text-xs font-semibold text-slate-300 mb-1.5"
-                    >
-                      {role === 'admin'
-                        ? 'Admin Username or Email'
-                        : 'Student ID or Email'}
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="auth-identifier"
-                        type="text"
-                        value={identifier}
-                        onChange={(e) => {
-                          setIdentifier(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        placeholder={
-                          role === 'admin'
-                            ? 'admin or your Admin Settings email'
-                            : 'Enter your registered Student ID'
-                        }
-                        autoComplete="username"
-                        className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-700 bg-[#0F172A] text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none transition-colors"
-                      />
+                {error && (
+                  <div className="mt-5 p-3.5 rounded-xl bg-red-50 dark:bg-red-500/12 border border-red-200 dark:border-red-500/35 text-red-800 dark:text-red-200 text-xs font-medium flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+                      <span>{error}</span>
                     </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="auth-password"
-                      className="block text-xs font-semibold text-slate-300 mb-1.5"
-                    >
-                      {role === 'admin' ? 'Password' : 'Password (or Student ID)'}
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="auth-password"
-                        type={showPassword ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => {
-                          setPassword(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        placeholder={
-                          role === 'admin'
-                            ? 'Enter Administrator password'
-                            : 'Enter your assigned Student password'
-                        }
-                        autoComplete="current-password"
-                        className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-700 bg-[#0F172A] text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none transition-colors"
-                      />
-                      <button
-                        type="button"
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs pt-0.5">
-                    <label className="inline-flex items-center gap-2 text-slate-300 font-medium cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={rememberMe}
-                        onChange={(e) => setRememberMe(e.target.checked)}
-                        className="rounded border-slate-600 accent-sky-500"
-                      />
-                      Remember Me
-                    </label>
-                    {role === 'admin' ? (
-                      <button
-                        type="button"
-                        onClick={handleOpenForgot}
-                        className="font-semibold text-sky-400 hover:text-sky-300 cursor-pointer"
-                      >
-                        Forgot Password?
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-slate-400">
-                        Need help? Contact Department Admin
-                      </span>
-                    )}
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#6366F1] hover:from-[#9333EA] hover:to-[#6366F1] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-[0_0_24px_-3px_rgba(124,58,237,0.65)] transition-all cursor-pointer"
-                  >
-                    <LogIn className="w-4 h-4" />
-                    {isSubmitting ? 'Verifying & Signing In...' : 'Login'}
-                  </button>
-                </form>
-              ) : forgotStep === 'request' ? (
-                /* Step 1: Secure Email OTP Request */
-                <form onSubmit={handleSendOtpViaSmtp} className="mt-6 space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                    <span className="text-sm font-bold text-white">
-                      Step 1: Send Reset Code to Admin Email
-                    </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        setForgotStep('none');
-                        setError(null);
-                      }}
-                      className="text-xs font-bold text-sky-400 hover:text-sky-300 cursor-pointer"
+                      aria-label="Dismiss error"
+                      onClick={() => setError(null)}
+                      className="text-red-500 dark:text-red-300/80 hover:text-red-800 dark:hover:text-white p-0.5 rounded cursor-pointer shrink-0"
                     >
-                      Back to Login
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                )}
 
-                  <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/25 text-xs text-slate-300 leading-relaxed flex items-start gap-2.5">
-                    <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
-                    <span>
-                      For security, 6-digit reset codes are generated strictly on
-                      the server and sent only to your authorized Admin email inbox (
-                      <span className="font-mono text-sky-300">{maskedAdminEmail}</span>
-                      ). Codes are never displayed on this screen.
-                    </span>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="recovery-admin-email"
-                      className="block text-xs font-semibold text-slate-300 mb-1.5"
+                {otpSuccessMsg && (
+                  <div className="mt-5 p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/12 border border-emerald-200 dark:border-emerald-500/35 text-emerald-800 dark:text-emerald-200 text-xs font-medium flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>{otpSuccessMsg}</span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Dismiss notice"
+                      onClick={() => setOtpSuccessMsg(null)}
+                      className="text-emerald-600 dark:text-emerald-300/80 hover:text-emerald-900 dark:hover:text-white p-0.5 rounded cursor-pointer shrink-0"
                     >
-                      Authorized Administrator Email
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {role === 'admin' && needsInitialSetup ? (
+                  /* One-Time First-Run Administrator Password Claim Form */
+                  <form onSubmit={handleInitialAdminSetup} className="mt-6 space-y-4">
+                    <div className="p-3.5 rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 text-xs text-slate-700 dark:text-slate-200 leading-relaxed flex items-start gap-2.5">
+                      <KeyRound className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>First-Time Security Setup:</strong> Set your private
+                        Administrator password below. It is hashed securely on the
+                        server and never stored in plain text.
+                      </span>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="setup-admin-email"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        Authorized Admin Email (for Login &amp; Password Reset)
+                      </label>
                       <input
-                        id="recovery-admin-email"
+                        id="setup-admin-email"
                         type="email"
                         required
-                        value={recoveryEmailInput}
-                        onChange={(e) => {
-                          setRecoveryEmailInput(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        placeholder="Enter your authorized Admin Settings email"
-                        className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-700 bg-[#0F172A] text-sm text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                        value={setupEmail}
+                        onChange={(e) => setSetupEmail(e.target.value)}
+                        placeholder="tarunkumarv2008@gmail.com"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none"
                       />
                     </div>
-                  </div>
 
-                  {smtpConfigured ? (
-                    <div className="space-y-2.5">
-                      <button
-                        type="submit"
-                        disabled={sendingEmail || resendCooldown > 0}
-                        className="w-full py-3 px-5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    <div>
+                      <label
+                        htmlFor="setup-admin-pass"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                       >
-                        <Send className="w-4 h-4" />
-                        {sendingEmail
-                          ? 'Sending Code to Inbox...'
-                          : resendCooldown > 0
-                          ? `Wait ${resendCooldown}s to Send`
-                          : 'Send 6-Digit Code to Inbox'}
-                      </button>
+                        New Administrator Password (min 8 characters)
+                      </label>
+                      <input
+                        id="setup-admin-pass"
+                        type="password"
+                        required
+                        minLength={8}
+                        value={setupPassword}
+                        onChange={(e) => setSetupPassword(e.target.value)}
+                        placeholder="Create a strong password"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none"
+                      />
+                    </div>
 
+                    <div>
+                      <label
+                        htmlFor="setup-admin-confirm"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        Confirm Administrator Password
+                      </label>
+                      <input
+                        id="setup-admin-confirm"
+                        type="password"
+                        required
+                        minLength={8}
+                        value={setupConfirmPassword}
+                        onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                        placeholder="Re-enter your password"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="w-full py-3 px-6 rounded-xl bg-violet-600 hover:bg-violet-700 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      {isSubmitting
+                        ? 'Securing Administrator Account...'
+                        : 'Save Admin Password & Sign In'}
+                    </button>
+                  </form>
+                ) : forgotStep === 'none' ? (
+                  /* Standard Login Form */
+                  <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+                    <div>
+                      <label
+                        htmlFor="auth-identifier"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        {role === 'admin'
+                          ? 'Admin Username or Email'
+                          : 'Student ID or Email'}
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          id="auth-identifier"
+                          type="text"
+                          value={identifier}
+                          onChange={(e) => {
+                            setIdentifier(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          placeholder={
+                            role === 'admin'
+                              ? 'admin or your Admin Settings email'
+                              : 'Enter your registered Student ID'
+                          }
+                          autoComplete="username"
+                          className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="auth-password"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        {role === 'admin' ? 'Password' : 'Password (or Student ID)'}
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          id="auth-password"
+                          type={showPassword ? 'text' : 'password'}
+                          value={password}
+                          onChange={(e) => {
+                            setPassword(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          placeholder={
+                            role === 'admin'
+                              ? 'Enter Administrator password'
+                              : 'Enter your assigned Student password'
+                          }
+                          autoComplete="current-password"
+                          className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
+                        />
+                        <button
+                          type="button"
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs pt-0.5">
+                      <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={rememberMe}
+                          onChange={(e) => setRememberMe(e.target.checked)}
+                          className="rounded border-slate-400 dark:border-slate-600 accent-violet-600 dark:accent-sky-500"
+                        />
+                        Remember Me
+                      </label>
+                      {role === 'admin' ? (
+                        <button
+                          type="button"
+                          onClick={handleOpenForgot}
+                          className="font-semibold text-violet-700 dark:text-sky-400 hover:text-violet-600 dark:hover:text-sky-300 cursor-pointer"
+                        >
+                          Forgot Password?
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Need help? Contact Department Admin
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20 dark:shadow-[0_0_24px_-3px_rgba(124,58,237,0.65)] transition-all cursor-pointer"
+                    >
+                      <LogIn className="w-4 h-4" />
+                      {isSubmitting ? 'Verifying & Signing In...' : 'Login'}
+                    </button>
+                  </form>
+                ) : forgotStep === 'request' ? (
+                  /* Step 1: Secure Email OTP Request */
+                  <form onSubmit={handleSendOtpViaSmtp} className="mt-6 space-y-4">
+                    <div className="flex items-center justify-between border-b border-[#E4E1DA] dark:border-slate-800 pb-2.5">
+                      <span className="text-sm font-bold text-slate-900 dark:text-white">
+                        Step 1: Send Reset Code to Admin Email
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForgotStep('none');
+                          setError(null);
+                        }}
+                        className="text-xs font-bold text-violet-700 dark:text-sky-400 hover:text-violet-600 dark:hover:text-sky-300 cursor-pointer"
+                      >
+                        Back to Login
+                      </button>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 text-xs text-slate-700 dark:text-slate-300 leading-relaxed flex items-start gap-2.5">
+                      <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                      <span>
+                        For security, 6-digit reset codes are generated strictly on
+                        the server and sent only to your authorized Admin email inbox (
+                        <span className="font-mono font-semibold text-sky-700 dark:text-sky-300">
+                          {maskedAdminEmail}
+                        </span>
+                        ). Codes are never displayed on this screen.
+                      </span>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="recovery-admin-email"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        Authorized Administrator Email
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          id="recovery-admin-email"
+                          type="email"
+                          required
+                          value={recoveryEmailInput}
+                          onChange={(e) => {
+                            setRecoveryEmailInput(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          placeholder="Enter your authorized Admin Settings email"
+                          className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {smtpConfigured ? (
+                      <div className="space-y-2.5">
+                        <button
+                          type="submit"
+                          disabled={sendingEmail || resendCooldown > 0}
+                          className="w-full py-3 px-5 rounded-xl bg-violet-600 hover:bg-violet-700 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                        >
+                          <Send className="w-4 h-4" />
+                          {sendingEmail
+                            ? 'Sending Code to Inbox...'
+                            : resendCooldown > 0
+                            ? `Wait ${resendCooldown}s to Send`
+                            : 'Send 6-Digit Code to Inbox'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={sendingEmail || resendCooldown > 0}
+                          onClick={handleSendOtpViaVerifiedGoogle}
+                          className="w-full py-2.5 px-4 rounded-xl bg-[#F3F1EC] hover:bg-[#E7E4DC] dark:bg-[#162032] dark:hover:bg-[#1E293B] border border-[#E4E1DA] dark:border-slate-700 disabled:opacity-60 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          Or Verify Authorized Google Account &amp; Send via Gmail
+                        </button>
+                      </div>
+                    ) : (
                       <button
                         type="button"
                         disabled={sendingEmail || resendCooldown > 0}
                         onClick={handleSendOtpViaVerifiedGoogle}
-                        className="w-full py-2.5 px-4 rounded-xl bg-[#162032] hover:bg-[#1E293B] border border-slate-700 disabled:opacity-60 text-xs font-semibold text-slate-200 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                        className="w-full py-3 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                       >
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                        Or Verify Authorized Google Account &amp; Send via Gmail
+                        <Send className="w-4 h-4" />
+                        {sendingEmail
+                          ? 'Verifying Admin Google Account...'
+                          : resendCooldown > 0
+                          ? `Wait ${resendCooldown}s to Send`
+                          : 'Verify Admin Google Account & Send OTP'}
+                      </button>
+                    )}
+
+                    <div className="text-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError(null);
+                          setForgotStep('verify');
+                        }}
+                        className="text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-violet-700 dark:hover:text-sky-300 underline cursor-pointer"
+                      >
+                        Already received the 6-digit code in your inbox? Enter it here
                       </button>
                     </div>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={sendingEmail || resendCooldown > 0}
-                      onClick={handleSendOtpViaVerifiedGoogle}
-                      className="w-full py-3 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                    >
-                      <Send className="w-4 h-4" />
-                      {sendingEmail
-                        ? 'Verifying Admin Google Account...'
-                        : resendCooldown > 0
-                        ? `Wait ${resendCooldown}s to Send`
-                        : 'Verify Admin Google Account & Send OTP'}
-                    </button>
-                  )}
-
-                  <div className="text-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setError(null);
-                        setForgotStep('verify');
-                      }}
-                      className="text-xs font-semibold text-slate-400 hover:text-sky-300 underline cursor-pointer"
-                    >
-                      Already received the 6-digit code in your inbox? Enter it here
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                /* Step 2: Enter Code from Email Inbox & Set New Password */
-                <form onSubmit={handleVerifyOtpAndReset} className="mt-6 space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                    <span className="text-sm font-bold text-white">
-                      Step 2: Check Email &amp; Reset Password
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setForgotStep('none');
-                        setError(null);
-                      }}
-                      className="text-xs font-bold text-sky-400 hover:text-sky-300 cursor-pointer"
-                    >
-                      Back to Login
-                    </button>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-between gap-3 text-xs">
-                    <div className="text-slate-300 leading-relaxed">
-                      Enter the 6-digit code delivered to{' '}
-                      <span className="font-mono font-bold text-sky-300">
-                        {sentMaskedEmail || maskedAdminEmail}
+                  </form>
+                ) : (
+                  /* Step 2: Enter Code from Email Inbox & Set New Password */
+                  <form onSubmit={handleVerifyOtpAndReset} className="mt-6 space-y-4">
+                    <div className="flex items-center justify-between border-b border-[#E4E1DA] dark:border-slate-800 pb-2.5">
+                      <span className="text-sm font-bold text-slate-900 dark:text-white">
+                        Step 2: Check Email &amp; Reset Password
                       </span>
-                      .
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForgotStep('none');
+                          setError(null);
+                        }}
+                        className="text-xs font-bold text-violet-700 dark:text-sky-400 hover:text-violet-600 dark:hover:text-sky-300 cursor-pointer"
+                      >
+                        Back to Login
+                      </button>
                     </div>
+
+                    <div className="p-3.5 rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 flex items-center justify-between gap-3 text-xs">
+                      <div className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                        Enter the 6-digit code delivered to{' '}
+                        <span className="font-mono font-bold text-sky-700 dark:text-sky-300">
+                          {sentMaskedEmail || maskedAdminEmail}
+                        </span>
+                        .
+                      </div>
+                      <button
+                        type="button"
+                        disabled={sendingEmail || resendCooldown > 0}
+                        onClick={() =>
+                          smtpConfigured
+                            ? void handleSendOtpViaSmtp()
+                            : void handleSendOtpViaVerifiedGoogle()
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EC] dark:bg-[#162032] dark:hover:bg-[#1E293B] disabled:opacity-50 border border-[#E4E1DA] dark:border-slate-700 text-[11px] font-bold text-violet-700 dark:text-sky-300 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        {resendCooldown > 0 ? `Resend (${resendCooldown}s)` : 'Resend'}
+                      </button>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="otp-inbox-code"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                      >
+                        6-Digit Verification Code from Email
+                      </label>
+                      <input
+                        id="otp-inbox-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        required
+                        value={enteredOtp}
+                        onChange={(e) =>
+                          setEnteredOtp(e.target.value.replace(/\D/g, '').slice(0, 6))
+                        }
+                        placeholder="• • • • • •"
+                        className="w-full py-3 px-4 text-center font-mono font-extrabold tracking-[0.4em] text-base rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-slate-900 dark:text-white focus:outline-none focus:border-violet-600 dark:focus:border-sky-400"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="New password (min 8 chars)"
+                        className="w-full py-2.5 px-3.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-violet-600 dark:focus:border-sky-400"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        placeholder="Confirm new password"
+                        className="w-full py-2.5 px-3.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-violet-600 dark:focus:border-sky-400"
+                      />
+                    </div>
+
                     <button
-                      type="button"
-                      disabled={sendingEmail || resendCooldown > 0}
-                      onClick={() =>
-                        smtpConfigured
-                          ? void handleSendOtpViaSmtp()
-                          : void handleSendOtpViaVerifiedGoogle()
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#162032] hover:bg-[#1E293B] disabled:opacity-50 border border-slate-700 text-[11px] font-bold text-sky-300 whitespace-nowrap shrink-0 cursor-pointer"
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="w-full py-3 px-6 rounded-xl bg-violet-600 hover:bg-violet-700 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
-                      <RefreshCw className="w-3 h-3" />
-                      {resendCooldown > 0 ? `Resend (${resendCooldown}s)` : 'Resend'}
+                      <CheckCircle2 className="w-4 h-4" />
+                      {isSubmitting
+                        ? 'Verifying Code...'
+                        : 'Verify Code & Update Password'}
                     </button>
-                  </div>
+                  </form>
+                )}
 
-                  <div>
-                    <label
-                      htmlFor="otp-inbox-code"
-                      className="block text-xs font-semibold text-slate-300 mb-1.5"
-                    >
-                      6-Digit Verification Code from Email
-                    </label>
-                    <input
-                      id="otp-inbox-code"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      required
-                      value={enteredOtp}
-                      onChange={(e) =>
-                        setEnteredOtp(e.target.value.replace(/\D/g, '').slice(0, 6))
-                      }
-                      placeholder="• • • • • •"
-                      className="w-full py-3 px-4 text-center font-mono font-extrabold tracking-[0.4em] text-base rounded-xl border border-slate-700 bg-[#0F172A] text-white focus:outline-none focus:border-sky-400"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="New password (min 8 chars)"
-                      className="w-full py-2.5 px-3.5 rounded-xl border border-slate-700 bg-[#0F172A] text-xs text-white focus:outline-none focus:border-sky-400"
-                    />
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={confirmNewPassword}
-                      onChange={(e) => setConfirmNewPassword(e.target.value)}
-                      placeholder="Confirm new password"
-                      className="w-full py-2.5 px-3.5 rounded-xl border border-slate-700 bg-[#0F172A] text-xs text-white focus:outline-none focus:border-sky-400"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="w-full py-3 px-6 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    {isSubmitting
-                      ? 'Verifying Code...'
-                      : 'Verify Code & Update Password'}
-                  </button>
-                </form>
-              )}
-
-              <div className="mt-7 flex items-center justify-center gap-2 text-xs text-slate-400">
-                <ShieldCheck className="w-4 h-4 text-purple-400 shrink-0" />
-                <span>Your data is safe and secure with ExamFlow</span>
-              </div>
+                <div className="mt-7 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-purple-400 shrink-0" />
+                  <span>Your data is safe and secure with ExamFlow</span>
+                </div>
+          </div>
         </div>
       </div>
     </div>

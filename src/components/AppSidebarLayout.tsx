@@ -19,10 +19,12 @@ import {
   CheckCircle2,
   X,
   Calendar,
+  RotateCcw,
 } from 'lucide-react';
 import { UserProfile, examStore } from '../services/examStore.ts';
 import { InstitutionalHeaderBrand } from './common/InstitutionalHeaderBrand.tsx';
 import { GlobalFooter } from './common/GlobalFooter.tsx';
+import { ThemeModeToggle } from './common/ThemeModeToggle.tsx';
 
 interface AppSidebarLayoutProps {
   currentUser: UserProfile;
@@ -36,6 +38,7 @@ interface NavItem {
   id: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
+  badgeCount?: number;
 }
 
 export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
@@ -62,6 +65,10 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
     year: 'numeric',
   });
 
+  const pendingRetakeCount = (state.retakeRequests || []).filter(
+    (r) => r.status === 'pending'
+  ).length;
+
   const adminNavItems: NavItem[] = [
     { id: 'admin-dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'admin-students', label: 'Students', icon: Users },
@@ -72,6 +79,12 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
     { id: 'admin-leaderboard', label: 'Results', icon: Trophy },
     { id: 'admin-certificates', label: 'Certificates', icon: Award },
     { id: 'admin-violations', label: 'Violations', icon: ShieldAlert },
+    {
+      id: 'admin-retakes',
+      label: 'Retake Requests',
+      icon: RotateCcw,
+      badgeCount: pendingRetakeCount,
+    },
     { id: 'admin-settings', label: 'Settings', icon: Settings },
   ];
 
@@ -92,7 +105,9 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return;
     if (isAdmin) {
-      if (q.includes('student') || q.includes('stu')) {
+      if (q.includes('retake') || q.includes('unlock') || q.includes('request')) {
+        onSelectTab('admin-retakes');
+      } else if (q.includes('student') || q.includes('stu')) {
         onSelectTab('admin-students');
       } else if (q.includes('subject') || q.includes('python') || q.includes('dbms')) {
         onSelectTab('admin-subjects');
@@ -143,30 +158,43 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                 expanded ? 'gap-3 px-4' : 'justify-center px-2'
               } py-2.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap border ${
                 active
-                  ? 'sidebar-nav-active text-white border-purple-300/40'
-                  : 'border-transparent text-slate-300 hover:bg-purple-500/12 hover:text-white'
+                  ? 'sidebar-nav-active text-white border-violet-500/40 dark:border-purple-300/40'
+                  : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-violet-50 dark:hover:bg-purple-500/12 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Icon
                 className={`w-4 h-4 shrink-0 ${
-                  active ? 'text-white' : 'text-slate-400'
+                  active ? 'text-white' : 'text-slate-500 dark:text-slate-400'
                 }`}
               />
-              {expanded && <span className="truncate">{item.label}</span>}
+              {expanded && (
+                <span className="truncate flex-1 text-left">{item.label}</span>
+              )}
+              {expanded && item.badgeCount && item.badgeCount > 0 ? (
+                <span
+                  className={`font-mono tabular-nums text-[11px] font-extrabold px-1.5 py-0.5 rounded-md ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  {item.badgeCount}
+                </span>
+              ) : null}
             </button>
           );
         })}
       </nav>
 
-      {/* Bottom Logout Button (Matches Screenshot 2) */}
-      <div className="p-3 border-t border-purple-500/20 shrink-0">
+      {/* Bottom Logout Button */}
+      <div className="p-3 border-t border-[#E4E1DA] dark:border-purple-500/20 shrink-0">
         <button
           type="button"
           title={!expanded ? 'Logout' : undefined}
           onClick={onLogout}
           className={`w-full flex items-center ${
             expanded ? 'gap-3 px-4' : 'justify-center px-2'
-          } py-2.5 rounded-full bg-[#11153A] hover:bg-red-500/15 border border-purple-500/25 hover:border-red-500/35 text-slate-200 hover:text-red-300 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap`}
+          } py-2.5 rounded-full bg-[#F3F1EC] dark:bg-[#11153A] hover:bg-red-50 dark:hover:bg-red-500/15 border border-[#E4E1DA] dark:border-purple-500/25 hover:border-red-300 dark:hover:border-red-500/35 text-slate-700 dark:text-slate-200 hover:text-red-700 dark:hover:text-red-300 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap`}
         >
           <LogOut className="w-4 h-4 shrink-0" />
           {expanded && <span>Logout</span>}
@@ -176,16 +204,16 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
   );
 
   return (
-    <div className="h-screen overflow-hidden bg-[#07081B] text-slate-100 flex flex-col">
-      {/* Workspace Top Header Bar (Exact Match to Screenshot 2 — No Theme Switcher) */}
-      <header className="shrink-0 z-40 bg-[#0A0D27] border-b border-purple-500/25 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4 ml-0 mt-0 h-[92.8px]">
+    <div className="h-screen overflow-hidden bg-[#FAF9F7] dark:bg-[#07081B] text-slate-900 dark:text-slate-100 flex flex-col">
+      {/* Workspace Top Header Bar */}
+      <header className="shrink-0 z-40 bg-white dark:bg-[#0A0D27] border-b border-[#E4E1DA] dark:border-purple-500/25 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4 ml-0 mt-0 h-[92.8px]">
         <div className="flex items-center gap-3 shrink-0 min-w-0">
           {/* Mobile Drawer Trigger */}
           <button
             type="button"
             aria-label="Open Navigation Menu"
             onClick={() => setMobileDrawerOpen(true)}
-            className="lg:hidden p-2 rounded-xl bg-[#141842] border border-purple-500/30 text-slate-200 hover:bg-[#1D225C] transition-colors cursor-pointer shrink-0"
+            className="lg:hidden p-2 rounded-xl bg-[#F3F1EC] dark:bg-[#141842] border border-[#E4E1DA] dark:border-purple-500/30 text-slate-700 dark:text-slate-200 hover:bg-[#EAE6DF] dark:hover:bg-[#1D225C] transition-colors cursor-pointer shrink-0"
           >
             <Menu className="w-4 h-4" />
           </button>
@@ -195,7 +223,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
             type="button"
             aria-label="Toggle Sidebar"
             onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="hidden lg:inline-flex p-2.5 rounded-xl bg-[#141842] border border-purple-500/30 text-slate-200 hover:text-white hover:bg-[#1D225C] transition-colors cursor-pointer shrink-0"
+            className="hidden lg:inline-flex p-2.5 rounded-xl bg-[#F3F1EC] dark:bg-[#141842] border border-[#E4E1DA] dark:border-purple-500/30 text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-[#EAE6DF] dark:hover:bg-[#1D225C] transition-colors cursor-pointer shrink-0"
           >
             <Menu className="w-4 h-4" />
           </button>
@@ -209,7 +237,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
         </div>
 
         {/* Center-Right Search & Controls */}
-        <div className="flex-1 flex items-center justify-end gap-3 min-w-0">
+        <div className="flex-1 flex items-center justify-end gap-2.5 sm:gap-3 min-w-0">
           <form
             onSubmit={handleGlobalSearchSubmit}
             className="relative hidden md:block shrink-0"
@@ -220,15 +248,18 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search anything (exams, students, subjects)..."
-              className="w-[300px] h-[36.5875px] pl-9 pr-4 py-2 rounded-full bg-[#11153A] border border-purple-500/30 focus:border-purple-400 text-xs text-slate-100 placeholder:text-slate-400 focus:outline-none transition-colors"
+              className="w-[260px] xl:w-[300px] h-[38px] pl-9 pr-4 py-2 rounded-full bg-[#FAF9F7] dark:bg-[#11153A] border border-[#E4E1DA] dark:border-purple-500/30 focus:border-violet-500 dark:focus:border-purple-400 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none transition-colors"
             />
           </form>
 
-          {/* Date Pill */}
-          <div className="hidden xl:inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#11153A] border border-purple-500/30 text-xs font-bold text-slate-200 whitespace-nowrap">
-            <Calendar className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+          {/* Date Display */}
+          <div className="hidden xl:inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#FAF9F7] dark:bg-[#11153A] border border-[#E4E1DA] dark:border-purple-500/30 text-xs font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+            <Calendar className="w-3.5 h-3.5 text-violet-600 dark:text-purple-400 shrink-0" />
             <span>{formattedToday}</span>
           </div>
+
+          {/* Light / Dark Mode Toggle */}
+          <ThemeModeToggle className="rounded-full" />
 
           {/* Notification Bell */}
           <div className="relative">
@@ -239,20 +270,20 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                 setShowNotifications(!showNotifications);
                 setShowProfileMenu(false);
               }}
-              className="relative p-2.5 rounded-full bg-[#11153A] border border-purple-500/30 text-slate-200 hover:text-white hover:bg-[#1D225C] transition-colors cursor-pointer"
+              className="relative p-2.5 rounded-full bg-[#FAF9F7] dark:bg-[#11153A] border border-[#E4E1DA] dark:border-purple-500/30 text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-[#F3F1EC] dark:hover:bg-[#1D225C] transition-colors cursor-pointer"
             >
               <Bell className="w-4 h-4" />
               {state.activities.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-purple-600 text-white text-[10px] font-bold font-mono flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-violet-600 text-white text-[10px] font-bold font-mono flex items-center justify-center">
                   {state.activities.length > 9 ? '9+' : state.activities.length}
                 </span>
               )}
             </button>
 
             {showNotifications && (
-              <div className="absolute right-0 mt-2 w-88 bg-[#0E1132] rounded-2xl shadow-2xl border border-purple-500/30 p-4 z-[100]">
-                <div className="flex items-center justify-between pb-2.5 border-b border-purple-500/20">
-                  <span className="text-xs font-bold text-white">
+              <div className="absolute right-0 mt-2 w-88 bg-white dark:bg-[#0E1132] rounded-2xl shadow-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-4 z-[100]">
+                <div className="flex items-center justify-between pb-2.5 border-b border-[#E4E1DA] dark:border-purple-500/20">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
                     Notifications ({state.activities.length})
                   </span>
                   <div className="flex items-center gap-3">
@@ -260,7 +291,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                       <button
                         type="button"
                         onClick={() => examStore.clearAllActivities()}
-                        className="text-[11px] font-semibold text-rose-400 hover:text-rose-300 cursor-pointer"
+                        className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
                       >
                         Clear All
                       </button>
@@ -268,13 +299,13 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowNotifications(false)}
-                      className="text-[11px] font-semibold text-slate-400 hover:text-white cursor-pointer"
+                      className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                     >
                       Close
                     </button>
                   </div>
                 </div>
-                <div className="mt-2 max-h-64 overflow-y-auto divide-y divide-purple-500/15">
+                <div className="mt-2 max-h-64 overflow-y-auto divide-y divide-[#ECE9E2] dark:divide-purple-500/15">
                   {state.activities.length > 0 ? (
                     state.activities.map((act) => (
                       <div
@@ -282,10 +313,10 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                         className="py-2.5 flex items-start justify-between gap-2.5 text-xs"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="text-slate-200 font-medium leading-snug">
+                          <div className="text-slate-800 dark:text-slate-200 font-medium leading-snug">
                             {act.text}
                           </div>
-                          <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono mt-0.5">
                             {act.timeAgo}
                           </div>
                         </div>
@@ -294,14 +325,14 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                           aria-label="Remove notification"
                           title="Remove notification"
                           onClick={() => examStore.deleteActivity(act.id)}
-                          className="p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
+                          className="p-1 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     ))
                   ) : (
-                    <div className="py-6 text-center text-xs text-slate-400">
+                    <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
                       No notifications right now.
                     </div>
                   )}
@@ -318,29 +349,29 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                 setShowProfileMenu(!showProfileMenu);
                 setShowNotifications(false);
               }}
-              className="flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-[#11153A] border border-purple-500/30 hover:border-purple-400/50 transition-colors cursor-pointer"
+              className="flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-[#FAF9F7] dark:bg-[#11153A] border border-[#E4E1DA] dark:border-purple-500/30 hover:border-violet-400 dark:hover:border-purple-400/50 transition-colors cursor-pointer"
             >
-              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 text-white font-bold text-xs flex items-center justify-center">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-violet-600 to-indigo-600 text-white font-bold text-xs flex items-center justify-center">
                 {(currentUser.name || 'A').charAt(0).toUpperCase()}
               </div>
               <div className="hidden sm:block text-left">
-                <div className="text-xs font-bold text-white leading-none max-w-[120px] truncate">
+                <div className="text-xs font-bold text-slate-900 dark:text-white leading-none max-w-[120px] truncate">
                   {currentUser.name}
                 </div>
-                <div className="text-[10px] text-slate-400 mt-0.5 uppercase tracking-wider font-semibold">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 uppercase tracking-wider font-semibold">
                   {isAdmin ? 'ADMINISTRATOR' : currentUser.studentId || 'STUDENT'}
                 </div>
               </div>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
             </button>
 
             {showProfileMenu && (
-              <div className="absolute right-0 mt-2 w-56 bg-[#0E1132] rounded-2xl shadow-2xl border border-purple-500/30 p-1.5 z-[100]">
-                <div className="px-3 py-2 border-b border-purple-500/20">
-                  <div className="text-xs font-bold text-white truncate">
+              <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#0E1132] rounded-2xl shadow-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-1.5 z-[100]">
+                <div className="px-3 py-2 border-b border-[#E4E1DA] dark:border-purple-500/20">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                     {currentUser.name}
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                     {currentUser.email}
                   </div>
                 </div>
@@ -350,7 +381,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                     setShowProfileMenu(false);
                     onSelectTab(isAdmin ? 'admin-settings' : 'student-profile');
                   }}
-                  className="w-full text-left px-3 py-2 rounded-lg text-xs font-medium text-slate-200 hover:bg-purple-500/15 transition-colors cursor-pointer mt-1"
+                  className="w-full text-left px-3 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-violet-50 dark:hover:bg-purple-500/15 transition-colors cursor-pointer mt-1"
                 >
                   {isAdmin ? 'General Settings' : 'Student Profile'}
                 </button>
@@ -360,7 +391,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                     setShowProfileMenu(false);
                     onLogout();
                   }}
-                  className="w-full text-left px-3 py-2 rounded-lg text-xs font-medium text-rose-400 hover:bg-rose-500/12 transition-colors cursor-pointer"
+                  className="w-full text-left px-3 py-2 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/12 transition-colors cursor-pointer"
                 >
                   Logout
                 </button>
@@ -374,14 +405,14 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
       {mobileDrawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/75"
+            className="fixed inset-0 bg-slate-950/60 dark:bg-slate-950/75"
             onClick={() => setMobileDrawerOpen(false)}
           />
-          <aside className="relative w-64 max-w-[82vw] h-full bg-[#0A0D27] border-r border-purple-500/25 flex flex-col z-10">
-            <div className="px-4 py-3.5 border-b border-purple-500/20 flex items-center justify-between">
-              <span className="text-sm font-extrabold text-white">
+          <aside className="relative w-64 max-w-[82vw] h-full bg-white dark:bg-[#0A0D27] border-r border-[#E4E1DA] dark:border-purple-500/25 flex flex-col z-10">
+            <div className="px-4 py-3.5 border-b border-[#E4E1DA] dark:border-purple-500/20 flex items-center justify-between">
+              <span className="text-sm font-extrabold text-slate-900 dark:text-white">
                 Exam
-                <span className="bg-gradient-to-r from-purple-400 to-cyan-400 bg-clip-text text-transparent">
+                <span className="bg-gradient-to-r from-violet-600 to-cyan-600 dark:from-purple-400 dark:to-cyan-400 bg-clip-text text-transparent">
                   Flow
                 </span>
               </span>
@@ -389,7 +420,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                 type="button"
                 aria-label="Close Navigation Menu"
                 onClick={() => setMobileDrawerOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-purple-500/15 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-[#F3F1EC] dark:hover:bg-purple-500/15 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -404,7 +435,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
         <aside
           className={`hidden lg:flex ${
             sidebarOpen ? 'w-56' : 'w-[70px]'
-          } h-full bg-[#0A0D27] border-r border-purple-500/20 text-slate-100 flex-col justify-between transition-all duration-200 shrink-0 select-none z-20 overflow-y-auto`}
+          } h-full bg-white dark:bg-[#0A0D27] border-r border-[#E4E1DA] dark:border-purple-500/20 text-slate-900 dark:text-slate-100 flex-col justify-between transition-all duration-200 shrink-0 select-none z-20 overflow-y-auto`}
         >
           {renderNavContent(sidebarOpen, false)}
         </aside>

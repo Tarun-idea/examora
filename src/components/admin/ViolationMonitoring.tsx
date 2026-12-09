@@ -7,8 +7,12 @@ import {
   FileSpreadsheet,
   Trash2,
   CheckCircle2,
+  Unlock,
 } from 'lucide-react';
-import { examStore } from '../../services/examStore.ts';
+import {
+  examStore,
+  evaluateStudentExamRetakeState,
+} from '../../services/examStore.ts';
 import { classifyViolationRisk } from '../../utils/examLogic.ts';
 
 export const ViolationMonitoring: React.FC = () => {
@@ -79,6 +83,26 @@ export const ViolationMonitoring: React.FC = () => {
     setBannerMessage(`Cleared violation record for ${studentName}.`);
   };
 
+  const handleUnlockRetakeFromViolation = (
+    studentId: string,
+    examId: string,
+    studentName: string,
+    examTitle: string
+  ) => {
+    const res = examStore.grantDirectRetake(
+      studentId,
+      examId,
+      'Unlocked directly by Administrator after reviewing proctoring incident.'
+    );
+    if (res.ok) {
+      setBannerMessage(
+        `Unlocked one-time retake for ${studentName} on "${examTitle}". Previous attempt remains preserved in history.`
+      );
+    } else if (res.error) {
+      setBannerMessage(res.error);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-[1480px] w-full mx-auto">
       {/* Header */}
@@ -101,7 +125,7 @@ export const ViolationMonitoring: React.FC = () => {
             <button
               type="button"
               onClick={handleClearAllViolations}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-300 hover:text-white text-xs font-bold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/20 dark:hover:bg-rose-500/35 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 dark:hover:text-white text-xs font-bold transition-colors cursor-pointer"
             >
               <Trash2 className="w-4 h-4" />
               Clear All
@@ -111,28 +135,28 @@ export const ViolationMonitoring: React.FC = () => {
           <button
             type="button"
             onClick={handleExportViolationsCsv}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#131742] hover:bg-[#1B2158] border border-purple-500/35 text-emerald-300 text-xs font-bold transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1B2158] border border-[#E4E1DA] dark:border-purple-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition-colors cursor-pointer shadow-xs dark:shadow-none"
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             Export Violations CSV
           </button>
 
-          <span className="px-4 py-2 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-extrabold">
+          <span className="px-4 py-2 rounded-full bg-rose-50 dark:bg-rose-500/20 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 text-xs font-extrabold">
             {state.violations.length} Incidents Recorded
           </span>
         </div>
       </div>
 
       {bannerMessage && (
-        <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs font-semibold flex items-center justify-between">
+        <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             <span>{bannerMessage}</span>
           </div>
           <button
             type="button"
             onClick={() => setBannerMessage(null)}
-            className="text-xs font-bold text-emerald-300 hover:text-white underline cursor-pointer"
+            className="text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:text-emerald-950 dark:hover:text-white underline cursor-pointer"
           >
             Dismiss
           </button>
@@ -141,47 +165,47 @@ export const ViolationMonitoring: React.FC = () => {
 
       {/* 3 Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div className="p-6 rounded-2xl bg-gradient-to-b from-[#1A133B] to-[#0E1132] border border-rose-500/40 shadow-lg space-y-2">
+        <div className="p-6 rounded-2xl bg-white dark:bg-gradient-to-b dark:from-[#1A133B] dark:to-[#0E1132] border border-rose-200 dark:border-rose-500/40 shadow-xs dark:shadow-lg space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold text-rose-300">
+            <span className="text-xs font-extrabold text-rose-700 dark:text-rose-300">
               Tab Switch Incidents
             </span>
-            <AlertTriangle className="w-4 h-4 text-rose-400" />
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
           </div>
-          <div className="text-3xl font-extrabold text-white font-mono tabular-nums">
+          <div className="text-3xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums">
             {tabSwitches}
           </div>
-          <p className="text-xs text-slate-300">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
             Candidate navigated away or changed browser tabs.
           </p>
         </div>
 
-        <div className="p-6 rounded-2xl bg-gradient-to-b from-[#1B183B] to-[#0E1132] border border-amber-500/40 shadow-lg space-y-2">
+        <div className="p-6 rounded-2xl bg-white dark:bg-gradient-to-b dark:from-[#1B183B] dark:to-[#0E1132] border border-amber-200 dark:border-amber-500/40 shadow-xs dark:shadow-lg space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold text-amber-300">
+            <span className="text-xs font-extrabold text-amber-700 dark:text-amber-300">
               Fullscreen Exits
             </span>
-            <AlertTriangle className="w-4 h-4 text-amber-400" />
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
           </div>
-          <div className="text-3xl font-extrabold text-white font-mono tabular-nums">
+          <div className="text-3xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums">
             {fullscreenExits}
           </div>
-          <p className="text-xs text-slate-300">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
             Candidate escaped fullscreen mode during exam.
           </p>
         </div>
 
-        <div className="p-6 rounded-2xl bg-gradient-to-b from-[#131946] to-[#0E1132] border border-cyan-500/40 shadow-lg space-y-2">
+        <div className="p-6 rounded-2xl bg-white dark:bg-gradient-to-b dark:from-[#131946] dark:to-[#0E1132] border border-cyan-200 dark:border-cyan-500/40 shadow-xs dark:shadow-lg space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold text-cyan-300">
+            <span className="text-xs font-extrabold text-[#0E7490] dark:text-cyan-300">
               Flagged Candidates
             </span>
-            <Users className="w-4 h-4 text-cyan-400" />
+            <Users className="w-4 h-4 text-[#0E7490] dark:text-cyan-400" />
           </div>
-          <div className="text-3xl font-extrabold text-white font-mono tabular-nums">
+          <div className="text-3xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums">
             {flaggedCandidates}
           </div>
-          <p className="text-xs text-slate-300">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
             Students with 1 or more logged security incidents.
           </p>
         </div>
@@ -288,17 +312,58 @@ export const ViolationMonitoring: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-4 px-5 text-right">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleDismissViolation(v.id, v.studentName)
-                          }
-                          aria-label={`Dismiss violation for ${v.studentName}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-600 hover:text-red-700 text-[11px] font-bold transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Dismiss
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {(() => {
+                            const retakeSummary = evaluateStudentExamRetakeState(
+                              state.attempts,
+                              state.retakeRequests || [],
+                              v.studentId,
+                              v.examId
+                            );
+                            if (
+                              !retakeSummary.latestFinishedAttempt ||
+                              retakeSummary.inProgressAttempt
+                            ) {
+                              return null;
+                            }
+                            if (retakeSummary.approvedRequest) {
+                              return (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap shrink-0">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Retake Unlocked
+                                </span>
+                              );
+                            }
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUnlockRetakeFromViolation(
+                                    v.studentId,
+                                    v.examId,
+                                    v.studentName,
+                                    v.examTitle
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-500/35 bg-purple-50 dark:bg-purple-500/15 hover:bg-purple-100 dark:hover:bg-purple-500/25 text-purple-700 dark:text-purple-300 text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                              >
+                                <Unlock className="w-3.5 h-3.5" />
+                                Unlock Retake
+                              </button>
+                            );
+                          })()}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDismissViolation(v.id, v.studentName)
+                            }
+                            aria-label={`Dismiss violation for ${v.studentName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-600 hover:text-red-700 text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Dismiss
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

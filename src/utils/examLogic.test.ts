@@ -233,22 +233,43 @@ test('mergeAuthoritativeAdminState keeps Admin data permanent across devices and
   assert.equal(afterAdminAddStudent.adminUpdatedAt, 6000);
 });
 
-test('UI_THEME_TEMPLATES enforces single permanent Amethyst Midnight Dark theme', async () => {
-  const { UI_THEME_TEMPLATES, resolveUiTheme, DEFAULT_UI_THEME } = await import(
-    './uiThemes.ts'
-  );
-  assert.equal(UI_THEME_TEMPLATES.length, 1);
-  assert.equal(UI_THEME_TEMPLATES[0].id, 'amethyst-cobalt');
-  assert.equal(UI_THEME_TEMPLATES[0].isLight, false);
+test('UI_THEME_TEMPLATES supports dual Amethyst Dark and Crisp Ivory Light themes with system-auto default', async () => {
+  const {
+    UI_THEME_TEMPLATES,
+    resolveUiTheme,
+    DEFAULT_UI_THEME,
+    DEFAULT_THEME_PREFERENCE,
+    normalizeThemePreference,
+    resolveThemeMode,
+  } = await import('./uiThemes.ts');
+
+  assert.equal(UI_THEME_TEMPLATES.length, 2);
+  assert.equal(DEFAULT_THEME_PREFERENCE, 'system');
+
+  const darkTheme = resolveUiTheme('amethyst-cobalt');
+  assert.equal(darkTheme.id, 'amethyst-cobalt');
+  assert.equal(darkTheme.isLight, false);
+
+  const lightTheme = resolveUiTheme('amethyst-ivory');
+  assert.equal(lightTheme.id, 'amethyst-ivory');
+  assert.equal(lightTheme.isLight, true);
+
+  const legacyLight = resolveUiTheme('light');
+  assert.equal(legacyLight.id, 'amethyst-ivory');
+  assert.equal(legacyLight.isLight, true);
 
   const fallback = resolveUiTheme('any-other-theme');
   assert.equal(fallback.id, DEFAULT_UI_THEME);
-  assert.equal(fallback.id, 'amethyst-cobalt');
   assert.equal(fallback.isLight, false);
 
-  const forcedDark = resolveUiTheme('soft-neumorphic');
-  assert.equal(forcedDark.id, 'amethyst-cobalt');
-  assert.equal(forcedDark.isLight, false);
+  assert.equal(normalizeThemePreference('light'), 'light');
+  assert.equal(normalizeThemePreference('dark'), 'dark');
+  assert.equal(normalizeThemePreference('system'), 'system');
+  assert.equal(normalizeThemePreference('unknown'), 'system');
+
+  assert.equal(resolveThemeMode('light'), 'light');
+  assert.equal(resolveThemeMode('dark'), 'dark');
+  assert.equal(resolveThemeMode('system'), 'dark');
 });
 
 test('evaluateProgrammingSubmission executes all 3 C programs from Hard_C-programs PDF accurately', () => {
@@ -1444,7 +1465,478 @@ test('mergeSharedPlatformState permanently honors deletedIds for deleted attempt
   );
 });
 
+test('shouldPreserveLocalCollectionsOverEmptyRemote protects local/restored records from ephemeral empty server resets while respecting explicit deletions', async () => {
+  const { shouldPreserveLocalCollectionsOverEmptyRemote } = await import(
+    '../services/examStore.ts'
+  );
 
+  const localWithData: any = {
+    students: [{ id: 'stu-101', studentId: '211424243001', name: 'Asha' }],
+    exams: [{ id: 'exam-1', title: 'C Midterm' }],
+    adminUpdatedAt: 1000,
+  };
 
+  // Fresh ephemeral container restarted with empty arrays and newer adminUpdatedAt
+  const emptyResetRemote: any = {
+    students: [],
+    subjects: [],
+    exams: [],
+    questions: [],
+    attempts: [],
+    deletedIds: ['q-1793854326823-a32'],
+    adminUpdatedAt: 999999,
+  };
+  assert.equal(
+    shouldPreserveLocalCollectionsOverEmptyRemote(localWithData, emptyResetRemote),
+    true
+  );
+
+  // Explicit Admin deletion of all items MUST still be honored
+  const explicitDeleteRemote: any = {
+    students: [],
+    exams: [],
+    deletedIds: ['stu-101', 'exam-1'],
+    adminUpdatedAt: 999999,
+  };
+  assert.equal(
+    shouldPreserveLocalCollectionsOverEmptyRemote(localWithData, explicitDeleteRemote),
+    false
+  );
+});
+
+test('parseBackupSnapshotPayload parses wrapped backup files, raw state JSON, and rejects invalid payloads', async () => {
+  const { parseBackupSnapshotPayload, summarizePlatformDataCounts } = await import(
+    '../services/examStore.ts'
+  );
+
+  const wrapped = JSON.stringify({
+    format: 'examflow-backup-v1',
+    updatedAt: 1796200000000,
+    state: {
+      students: [{ id: 'stu-1', studentId: '211424243001', name: 'Ravi' }],
+      subjects: [{ id: 'sub-1', code: 'CS101', name: 'C Programming' }],
+      exams: [{ id: 'ex-1', title: 'Unit Test 1' }],
+      questions: [],
+    },
+  });
+  const resWrapped = parseBackupSnapshotPayload(wrapped);
+  assert.equal(resWrapped.ok, true);
+  assert.equal(summarizePlatformDataCounts(resWrapped.state).students, 1);
+  assert.equal(summarizePlatformDataCounts(resWrapped.state).exams, 1);
+
+  const rawState = JSON.stringify({
+    students: [{ id: 'stu-2', studentId: '211424243002', name: 'Divya' }],
+  });
+  const resRaw = parseBackupSnapshotPayload(rawState);
+  assert.equal(resRaw.ok, true);
+  assert.equal(summarizePlatformDataCounts(resRaw.state).students, 1);
+
+  assert.equal(parseBackupSnapshotPayload('not-json').ok, false);
+  assert.equal(parseBackupSnapshotPayload(JSON.stringify({ hello: 'world' })).ok, false);
+});
+
+test('hashStudentPasswordAsync and verifyStudentPasswordAsync match sync hashes and verify concurrently', async () => {
+  const {
+    hashStudentPassword,
+    hashStudentPasswordAsync,
+    verifyStudentPassword,
+    verifyStudentPasswordAsync,
+    isHashedStudentPassword,
+  } = await import('../../serverAuth.ts');
+
+  // Cross-compatibility between sync and async scrypt helpers
+  const syncHash = hashStudentPassword('2025PECAI001');
+  const asyncHash = await hashStudentPasswordAsync('2025PECAI002');
+  assert.equal(isHashedStudentPassword(asyncHash), true);
+  assert.equal(await verifyStudentPasswordAsync('2025PECAI001', syncHash, '2025PECAI001'), true);
+  assert.equal(await verifyStudentPasswordAsync('wrong-pass', syncHash, '2025PECAI001'), false);
+  assert.equal(verifyStudentPassword('2025PECAI002', asyncHash, '2025PECAI002'), true);
+  assert.equal(await verifyStudentPasswordAsync('2025PECAI002', asyncHash, '2025PECAI002'), true);
+
+  // Concurrent batch verification across worker threads
+  const batch = Array.from({ length: 16 }, (_, idx) => ({
+    id: `2025PECAI${String(idx + 1).padStart(3, '0')}`,
+    pass: `Pass#${idx + 1}`,
+  }));
+  const hashes = await Promise.all(batch.map((b) => hashStudentPasswordAsync(b.pass)));
+  const validResults = await Promise.all(
+    batch.map((b, i) => verifyStudentPasswordAsync(b.pass, hashes[i], b.id))
+  );
+  const invalidResults = await Promise.all(
+    batch.map((b, i) => verifyStudentPasswordAsync('BadPassword', hashes[i], b.id))
+  );
+  assert.equal(validResults.every(Boolean), true);
+  assert.equal(invalidResults.some(Boolean), false);
+});
+
+test('SlidingWindowRateLimiter supports 300+ shared-IP logins while enforcing 10-failure per-Student-ID lockout with reset on success', async () => {
+  const { SlidingWindowRateLimiter } = await import('../../serverAuth.ts');
+
+  const sharedIpLimiter = new SlidingWindowRateLimiter(600, 15 * 60 * 1000);
+  const perStudentFailLimiter = new SlidingWindowRateLimiter(10, 15 * 60 * 1000);
+
+  // 300 distinct students on the exact same college Wi-Fi IP all pass
+  for (let i = 1; i <= 300; i++) {
+    assert.equal(sharedIpLimiter.check('student-ip:203.0.113.10').allowed, true);
+    assert.equal(perStudentFailLimiter.isBlocked(`student-fail:id:stu-${i}`).allowed, true);
+  }
+
+  // Student 1 mistypes password 10 times -> 11th check is blocked, while Student 2 on same IP is unaffected
+  const stu1Key = 'student-fail:id:stu-1';
+  const stu2Key = 'student-fail:id:stu-2';
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    assert.equal(perStudentFailLimiter.isBlocked(stu1Key).allowed, true);
+    perStudentFailLimiter.record(stu1Key);
+  }
+  const blocked = perStudentFailLimiter.isBlocked(stu1Key);
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSec >= 1);
+  assert.equal(perStudentFailLimiter.isBlocked(stu2Key).allowed, true);
+
+  // Resetting on valid login unlocks the account immediately
+  perStudentFailLimiter.reset(stu1Key);
+  assert.equal(perStudentFailLimiter.isBlocked(stu1Key).allowed, true);
+});
+
+test('Security audit protections block obfuscated sandbox escapes in JS/TS, Python, C/C++, and client JS evaluator', async () => {
+  const { runCodeWithCustomInput } = await import('../../serverCodeRunner.ts');
+
+  // 1. Node.js --permission blocks obfuscated fs read & child_process even when static regexes are bypassed
+  const jsFsEscape = await runCodeWithCustomInput(
+    `const m = require('f' + 's'); console.log(m.readFileSync('/etc/' + 'hosts', 'utf8'));`,
+    'javascript',
+    ''
+  );
+  assert.equal(jsFsEscape.stdout, '');
+  assert.notEqual(jsFsEscape.exitCode, 0);
+  assert.ok(
+    jsFsEscape.stderr.includes('ERR_ACCESS_DENIED') ||
+      jsFsEscape.stderr.includes('Access to this API has been restricted') ||
+      jsFsEscape.stderr.includes('Sandbox Security Restriction')
+  );
+
+  // Legitimate Node.js stdin/stdout script still executes cleanly under --permission
+  const jsOk = await runCodeWithCustomInput(
+    `const nums = INPUT.trim().split(/\\s+/).map(Number); console.log(nums[0] * nums[1]);`,
+    'javascript',
+    '6 7'
+  );
+  assert.equal(jsOk.compiled, true);
+  assert.equal(jsOk.exitCode, 0);
+  assert.equal(jsOk.stdout, '42');
+
+  // 2. Python sys.addaudithook blocks obfuscated host file read while allowing stdlib math
+  const pyEscape = await runCodeWithCustomInput(
+    `p = '/etc/' + 'hosts'\nprint(open(p).read())`,
+    'python',
+    ''
+  );
+  assert.equal(pyEscape.stdout, '');
+  assert.notEqual(pyEscape.exitCode, 0);
+  assert.ok(pyEscape.stderr.includes('Sandbox Security Restriction'));
+
+  const pyOk = await runCodeWithCustomInput(
+    `import math\na, b = map(int, input().split())\nprint(math.gcd(a, b))`,
+    'python',
+    '12 18'
+  );
+  assert.equal(pyOk.compiled, true);
+  assert.equal(pyOk.exitCode, 0);
+  assert.equal(pyOk.stdout, '6');
+
+  // 3. C preprocessor absolute/relative #include file disclosure is blocked
+  const cIncludeEscape = await runCodeWithCustomInput(
+    `#include "/etc/hosts"\nint main() { return 0; }`,
+    'c',
+    ''
+  );
+  assert.equal(cIncludeEscape.compiled, false);
+  assert.ok(cIncludeEscape.compilationError?.includes('Sandbox Security Restriction'));
+
+  // 4. Client-side JS evaluator rejects browser/DOM/storage/fetch access
+  const clientEscape = evaluateProgrammingSubmission(
+    `console.log(typeof document, typeof localStorage);`,
+    'javascript',
+    [{ id: 't1', input: '', expectedOutput: 'object object', isHidden: false }],
+    10
+  );
+  assert.equal(clientEscape.awardedMarks, 0);
+  assert.equal(clientEscape.results[0].passed, false);
+  assert.ok(clientEscape.results[0].actualOutput.includes('Sandbox Security Restriction'));
+});
+
+test('evaluateStudentExamRetakeState locks completed & terminated exams and enforces single-use Admin approval', async () => {
+  const { evaluateStudentExamRetakeState } = await import('../services/examStore.ts');
+
+  // 1. Fresh student with no attempts -> canStartFresh
+  const fresh = evaluateStudentExamRetakeState([], [], 'stu-1', 'exam-1');
+  assert.equal(fresh.canStartFresh, true);
+  assert.equal(fresh.isLocked, false);
+  assert.equal(fresh.canRequestRetake, false);
+  assert.equal(fresh.canStartApprovedRetake, false);
+
+  // 2. Completed attempt -> locked, can request retake, cannot start
+  const completedAttempt: any = {
+    id: 'att-1',
+    examId: 'exam-1',
+    examTitle: 'Python Finals',
+    subjectName: 'Python',
+    studentId: 'stu-1',
+    studentName: 'Aarav',
+    studentRegId: 'PEC-101',
+    studentEmail: 'aarav@pec.edu',
+    startedAt: '2026-04-01T10:00:00.000Z',
+    submittedAt: '2026-04-01T10:40:00.000Z',
+    status: 'published',
+    attemptNumber: 1,
+    questionOrder: ['q1'],
+    answers: {},
+    violationCount: 0,
+    mcqScore: 40,
+    descriptiveScore: 0,
+    codingScore: 0,
+    totalScore: 40,
+    maxScore: 50,
+    percentage: 80,
+    passed: true,
+  };
+
+  const afterComplete = evaluateStudentExamRetakeState(
+    [completedAttempt],
+    [],
+    'stu-1',
+    'exam-1'
+  );
+  assert.equal(afterComplete.canStartFresh, false);
+  assert.equal(afterComplete.isLocked, true);
+  assert.equal(afterComplete.canRequestRetake, true);
+  assert.equal(afterComplete.canStartApprovedRetake, false);
+
+  // 3. Pending student request -> locked, cannot submit duplicate request
+  const pendingReq: any = {
+    id: 'retake-1',
+    studentId: 'stu-1',
+    studentName: 'Aarav',
+    studentRegId: 'PEC-101',
+    studentEmail: 'aarav@pec.edu',
+    section: 'A',
+    examId: 'exam-1',
+    examTitle: 'Python Finals',
+    subjectName: 'Python',
+    previousAttemptId: 'att-1',
+    previousAttemptStatus: 'completed',
+    previousAttemptScore: 40,
+    previousAttemptMaxScore: 50,
+    previousAttemptPercentage: 80,
+    previousViolationCount: 0,
+    reason: 'Network dropped midway through coding section.',
+    source: 'student-request',
+    status: 'pending',
+    requestedAt: '2026-04-01T11:00:00.000Z',
+  };
+  const whilePending = evaluateStudentExamRetakeState(
+    [completedAttempt],
+    [pendingReq],
+    'stu-1',
+    'exam-1'
+  );
+  assert.equal(whilePending.isLocked, true);
+  assert.equal(whilePending.canRequestRetake, false);
+  assert.equal(whilePending.pendingRequest?.id, 'retake-1');
+
+  // 4. Admin approves request -> unlocks exactly one retake
+  const approvedReq: any = {
+    ...pendingReq,
+    status: 'approved',
+    reviewedAt: '2026-04-01T11:15:00.000Z',
+    reviewedBy: 'Administrator',
+  };
+  const afterApproval = evaluateStudentExamRetakeState(
+    [completedAttempt],
+    [approvedReq],
+    'stu-1',
+    'exam-1'
+  );
+  assert.equal(afterApproval.isLocked, false);
+  assert.equal(afterApproval.canStartApprovedRetake, true);
+  assert.equal(afterApproval.approvedRequest?.id, 'retake-1');
+
+  // 5. After retake is consumed and terminated -> locked again and eligible for a new request
+  const consumedReq: any = {
+    ...approvedReq,
+    status: 'consumed',
+    consumedAt: '2026-04-01T11:20:00.000Z',
+    retakeAttemptId: 'att-2',
+  };
+  const terminatedRetakeAttempt: any = {
+    ...completedAttempt,
+    id: 'att-2',
+    attemptNumber: 2,
+    retakeRequestId: 'retake-1',
+    violationCount: 3,
+    terminatedByProctoring: true,
+    terminationReason: 'Reached 3/3 violations.',
+    submittedAt: '2026-04-01T11:35:00.000Z',
+  };
+  const afterTerminatedRetake = evaluateStudentExamRetakeState(
+    [completedAttempt, terminatedRetakeAttempt],
+    [consumedReq],
+    'stu-1',
+    'exam-1'
+  );
+  assert.equal(afterTerminatedRetake.isLocked, true);
+  assert.equal(afterTerminatedRetake.canStartApprovedRetake, false);
+  assert.equal(afterTerminatedRetake.canRequestRetake, true);
+  assert.equal(afterTerminatedRetake.finishedAttempts.length, 2);
+  assert.equal(afterTerminatedRetake.latestFinishedAttempt?.id, 'att-2');
+});
+
+test('examStore enforces retake lock on completed/terminated exams, validates student requests, preserves history, and supports direct Admin unlock', async () => {
+  const { examStore } = await import('../services/examStore.ts');
+
+  // Seed a clean student + subject + exam directly in store state for isolated testing
+  const subject = examStore.addSubject({
+    code: 'AI-RTK',
+    name: 'Retake Verification Subject',
+    description: 'Unit test subject for Admin-gated retake verification.',
+    cohorts: ['A'],
+    webcamProctoring: true,
+  });
+  const student = examStore.addStudent({
+    name: 'Test Candidate',
+    studentId: 'PEC-RTK-001',
+    email: 'rtk001@pec.edu',
+    department: 'AI & Data Science',
+    year: 'Year 3',
+    section: 'A',
+  });
+  const exam = examStore.addExam({
+    title: 'Retake Gate Proctored Exam',
+    subjectId: subject.id,
+    subjectName: subject.name,
+    description: 'Testing retake lock & Admin approval.',
+    instructions: 'Follow all proctoring rules.',
+    scheduledDate: '2026-04-10',
+    startTime: '10:00',
+    durationMinutes: 60,
+    totalMarks: 20,
+    passingMarks: 10,
+    status: 'Published',
+    webcamProctoring: true,
+    assignedCohorts: ['A'],
+    assignedStudentIds: [student.id],
+  });
+
+  // 1. Fresh attempt starts cleanly as Attempt #1
+  const att1 = examStore.startOrResumeAttempt(exam.id, student.id, true);
+  assert.ok(att1, 'First attempt should start without approval');
+  assert.equal(att1.attemptNumber, 1);
+
+  // 2. Terminate Attempt #1 via proctoring limit
+  const submitted1 = examStore.submitAttempt(att1.id, {
+    terminatedByProctoring: true,
+    terminationReason: 'Auto-terminated after 3/3 proctoring violations.',
+  });
+  assert.ok(submitted1);
+  assert.equal(submitted1.terminatedByProctoring, true);
+
+  // 3. Student CANNOT restart terminated exam without Admin approval
+  const blockedAttempt = examStore.startOrResumeAttempt(exam.id, student.id, true);
+  assert.equal(blockedAttempt, null, 'Unauthorized retake must be blocked');
+
+  // 4. Switch active user to authenticated student and test request reason validation
+  (examStore as any).state.isAuthenticated = true;
+  (examStore as any).state.currentUser = {
+    id: student.id,
+    name: student.name,
+    email: student.email,
+    role: 'student',
+    studentId: student.studentId,
+    section: student.section,
+  };
+  const tooShort = await examStore.submitRetakeRequest(exam.id, 'short');
+  assert.equal(tooShort.ok, false);
+
+  const validReqRes = await examStore.submitRetakeRequest(
+    exam.id,
+    'My workstation rebooted unexpectedly during the exam due to power trip.'
+  );
+  assert.equal(validReqRes.ok, true);
+  assert.ok(validReqRes.request);
+  assert.equal(validReqRes.request.status, 'pending');
+  assert.equal(validReqRes.request.previousAttemptStatus, 'terminated');
+
+  // Duplicate pending request is blocked
+  const dupReq = await examStore.submitRetakeRequest(
+    exam.id,
+    'Submitting another duplicate request while still pending.'
+  );
+  assert.equal(dupReq.ok, false);
+
+  // Still blocked while pending
+  assert.equal(examStore.startOrResumeAttempt(exam.id, student.id, true), null);
+
+  // 5. Switch back to Admin and approve the request
+  (examStore as any).state.currentUser = {
+    id: 'admin-test',
+    name: 'Administrator',
+    email: 'admin@pec.edu',
+    role: 'admin',
+  };
+  const approveRes = examStore.approveRetakeRequest(
+    validReqRes.request.id,
+    'Verified lab power outage with invigilator.'
+  );
+  assert.equal(approveRes.ok, true);
+
+  // 6. Now student can start Attempt #2, preserving Attempt #1 in history & consuming grant atomically
+  const att2 = examStore.startOrResumeAttempt(exam.id, student.id, true);
+  assert.ok(att2, 'Approved retake must allow starting Attempt #2');
+  assert.notEqual(att2.id, att1.id);
+  assert.equal(att2.attemptNumber, 2);
+  assert.equal(att2.retakeRequestId, validReqRes.request.id);
+
+  const consumedReq = examStore
+    .getState()
+    .retakeRequests.find((r) => r.id === validReqRes.request!.id);
+  assert.equal(consumedReq?.status, 'consumed');
+  assert.equal(consumedReq?.retakeAttemptId, att2.id);
+
+  // Both attempts exist in history
+  const attemptsForExam = examStore
+    .getState()
+    .attempts.filter((a) => a.studentId === student.id && a.examId === exam.id);
+  assert.equal(attemptsForExam.length, 2);
+
+  // 7. Complete Attempt #2 -> locked again (single-use grant cannot be reused)
+  examStore.submitAttempt(att2.id);
+  assert.equal(
+    examStore.startOrResumeAttempt(exam.id, student.id, true),
+    null,
+    'Third attempt must remain locked after single-use grant was consumed'
+  );
+
+  // 8. Admin direct unlock works without any student request, and revoke re-locks it
+  const directRes = examStore.grantDirectRetake(
+    student.id,
+    exam.id,
+    'Direct faculty override unlock.'
+  );
+  assert.equal(directRes.ok, true);
+  assert.ok(directRes.request);
+  assert.equal(directRes.request.source, 'admin-direct');
+  assert.equal(directRes.request.status, 'approved');
+
+  const revokeRes = examStore.revokeRetakeApproval(
+    directRes.request.id,
+    'Window closed.'
+  );
+  assert.equal(revokeRes.ok, true);
+  assert.equal(
+    examStore.startOrResumeAttempt(exam.id, student.id, true),
+    null,
+    'Revoked approval must re-lock retake immediately'
+  );
+});
 
 

@@ -747,6 +747,136 @@ function createNoopInclude() {
   };
 }
 
+function createAlgorithmInclude() {
+  return {
+    load(rt) {
+      const registerMinMax = (type) => {
+        rt.regFunc(
+          (rtInner, _this, a, b) =>
+            rtInner.val(type, Math.min(Number(a?.v ?? 0), Number(b?.v ?? 0))),
+          'global',
+          'min',
+          [type, type],
+          type
+        );
+        rt.regFunc(
+          (rtInner, _this, a, b) =>
+            rtInner.val(type, Math.max(Number(a?.v ?? 0), Number(b?.v ?? 0))),
+          'global',
+          'max',
+          [type, type],
+          type
+        );
+      };
+      registerMinMax(rt.intTypeLiteral);
+      registerMinMax(rt.doubleTypeLiteral);
+
+      const extractSlice = (beginPtr, endPtr) => {
+        if (!beginPtr?.v?.target || !endPtr?.v?.target) return null;
+        const target = beginPtr.v.target;
+        const start = typeof beginPtr.v.position === 'number' ? beginPtr.v.position : 0;
+        const end = typeof endPtr.v.position === 'number' ? endPtr.v.position : target.length;
+        if (start < 0 || end > target.length || start >= end) return null;
+        return { target, start, end };
+      };
+
+      const arrTypes = [rt.intTypeLiteral, rt.doubleTypeLiteral, rt.charTypeLiteral];
+      for (const eleType of arrTypes) {
+        const ptrType = rt.normalPointerType(eleType);
+        rt.regFunc(
+          (_rtInner, _this, beginPtr, endPtr) => {
+            const slice = extractSlice(beginPtr, endPtr);
+            if (!slice) return;
+            const vals = [];
+            for (let i = slice.start; i < slice.end; i++) {
+              vals.push(Number(slice.target[i]?.v ?? 0));
+            }
+            vals.sort((a, b) => a - b);
+            for (let i = 0; i < vals.length; i++) {
+              slice.target[slice.start + i].v = vals[i];
+            }
+          },
+          'global',
+          'sort',
+          [ptrType, ptrType],
+          rt.voidTypeLiteral
+        );
+
+        rt.regFunc(
+          (_rtInner, _this, beginPtr, endPtr) => {
+            const slice = extractSlice(beginPtr, endPtr);
+            if (!slice) return;
+            let l = slice.start;
+            let r = slice.end - 1;
+            while (l < r) {
+              const tmp = slice.target[l].v;
+              slice.target[l].v = slice.target[r].v;
+              slice.target[r].v = tmp;
+              l++;
+              r--;
+            }
+          },
+          'global',
+          'reverse',
+          [ptrType, ptrType],
+          rt.voidTypeLiteral
+        );
+      }
+
+      rt.regFunc(
+        (_rtInner, _this, a, b) => {
+          if (a && b && typeof a.v === 'number' && typeof b.v === 'number') {
+            const tmp = a.v;
+            a.v = b.v;
+            b.v = tmp;
+          }
+        },
+        'global',
+        'swap',
+        [rt.intTypeLiteral, rt.intTypeLiteral],
+        rt.voidTypeLiteral
+      );
+    },
+  };
+}
+
+function createNumericInclude() {
+  return {
+    load(rt) {
+      const gcdCalc = (a, b) => {
+        let x = Math.abs(Math.trunc(a));
+        let y = Math.abs(Math.trunc(b));
+        while (y !== 0) {
+          const t = x % y;
+          x = y;
+          y = t;
+        }
+        return x;
+      };
+      rt.regFunc(
+        (rtInner, _this, a, b) =>
+          rtInner.val(rtInner.intTypeLiteral, gcdCalc(Number(a?.v ?? 0), Number(b?.v ?? 0))),
+        'global',
+        'gcd',
+        [rt.intTypeLiteral, rt.intTypeLiteral],
+        rt.intTypeLiteral
+      );
+      rt.regFunc(
+        (rtInner, _this, a, b) => {
+          const av = Math.abs(Math.trunc(Number(a?.v ?? 0)));
+          const bv = Math.abs(Math.trunc(Number(b?.v ?? 0)));
+          const g = gcdCalc(av, bv);
+          return rtInner.val(rtInner.intTypeLiteral, g === 0 ? 0 : Math.trunc((av / g) * bv));
+        },
+        'global',
+        'lcm',
+        [rt.intTypeLiteral, rt.intTypeLiteral],
+        rt.intTypeLiteral
+      );
+    },
+  };
+}
+
 /**
  * ISO C/C++ allows omitting `return 0;` at the end of `main()`, whereas JSCPP requires
  * an explicit return value for `int main()`. Safely inserts `return 0;` immediately
@@ -833,7 +963,7 @@ function runJscppOnce(source, inputText) {
   const preparedSource = ensureMainReturnsZero(preserveCommaSpacesInStrings(source))
     // Remove unsupported college/C23-only preprocessor lines that JSCPP ignores
     .replace(/^\s*#\s*include\s*<\s*conio\.h\s*>\s*$/gm, '')
-    .replace(/^\s*#\s*include\s*<\s*bits\/stdc\+\+\.h\s*>\s*$/gm, '#include <iostream>\n#include <cstdio>\n#include <cmath>\n#include <cstring>\n#include <cstdlib>');
+    .replace(/^\s*#\s*include\s*<\s*bits\/stdc\+\+\.h\s*>\s*$/gm, '#include <iostream>\n#include <cstdio>\n#include <cmath>\n#include <cstring>\n#include <cstdlib>\n#include <algorithm>');
 
   const stdioInclude = createStdioInclude(inputText, (chunk) => {
     if (outputExceeded) return;
@@ -847,6 +977,8 @@ function runJscppOnce(source, inputText) {
   const ctypeInclude = createCtypeInclude();
   const limitsInclude = createLimitsInclude();
   const noopInclude = createNoopInclude();
+  const algorithmInclude = createAlgorithmInclude();
+  const numericInclude = createNumericInclude();
 
   try {
     const exitCode = JSCPP.run(preparedSource, String(inputText ?? ''), {
@@ -870,6 +1002,9 @@ function runJscppOnce(source, inputText) {
         'stdbool.h': noopInclude,
         'stdint.h': noopInclude,
         cstdint: noopInclude,
+        algorithm: algorithmInclude,
+        utility: algorithmInclude,
+        numeric: numericInclude,
       },
       unsigned_overflow: 'ignore',
       maxTimeout: PER_RUN_TIMEOUT_MS,
@@ -910,6 +1045,103 @@ function runJscppOnce(source, inputText) {
 async function runPyodideBatch(source, inputs) {
   const { loadPyodide } = await import('pyodide');
   const pyodide = await loadPyodide();
+
+  // Disable outbound network, dynamic module loading, and dangerous Node internals after Pyodide WASM finishes loading
+  try {
+    const Module = require('module');
+    Module._load = function (request) {
+      throw new Error(`Sandbox Security Restriction: module "${String(request || '')}" is not allowed.`);
+    };
+  } catch {
+    // ignore
+  }
+  for (const netGlobal of ['fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource', 'Request', 'Response', 'Headers']) {
+    try {
+      Object.defineProperty(globalThis, netGlobal, {
+        value: undefined,
+        writable: false,
+        configurable: false,
+      });
+    } catch {
+      // ignore non-configurable globals
+    }
+  }
+  for (const procFn of ['getBuiltinModule', 'dlopen', 'kill', 'mainModule']) {
+    try {
+      Object.defineProperty(process, procFn, {
+        value: undefined,
+        writable: false,
+        configurable: false,
+      });
+    } catch {
+      // ignore non-configurable process props
+    }
+  }
+
+  // Install a permanent CPython audit hook inside Pyodide before compiling/running any student code,
+  // blocking access to JS/Pyodide bridges, network/process/dynamic-loader modules, and restricted paths.
+  pyodide.runPython(`
+import sys, os
+
+def _ef_install_sandbox():
+    _active = [False]
+    _blocked_mod_roots = frozenset({
+        'js', 'pyodide', 'pyodide_js', '_pyodide', '_pyodide_core', '_pyodide_js',
+        'emscripten', 'ctypes', 'subprocess', 'socket', 'http', 'urllib',
+        'shutil', 'pty', 'fcntl', 'resource', 'signal', 'webbrowser',
+        'ftplib', 'smtplib', 'telnetlib', 'xmlrpc', 'multiprocessing', 'ssl',
+        'importlib',
+    })
+    _blocked_events = frozenset({
+        'os.system', 'os.popen', 'subprocess.Popen',
+        'os.exec', 'os.spawn', 'os.fork', 'os.posix_spawn',
+        'os.remove', 'os.unlink', 'os.rmdir', 'os.rename', 'os.replace',
+        'os.chmod', 'os.chown', 'os.mkdir', 'os.listdir', 'os.scandir', 'os.walk',
+        'shutil.rmtree', 'shutil.copyfile', 'shutil.move',
+        'socket.connect', 'socket.bind', 'socket.getaddrinfo', 'socket.gethostbyname',
+        'urllib.Request', 'http.client.connect', 'ctypes.dlopen', 'ctypes.dlsym',
+    })
+
+    def _audit_hook(event, args):
+        if not _active[0]:
+            return
+        if event in _blocked_events:
+            raise PermissionError(f'Sandbox Security Restriction: {event} is not allowed.')
+        if event == 'import':
+            mod_name = str(args[0]) if args and args[0] is not None else ''
+            root = mod_name.split('.')[0]
+            if root in _blocked_mod_roots or mod_name in _blocked_mod_roots:
+                raise PermissionError(f'Sandbox Security Restriction: importing "{mod_name}" is not allowed.')
+        if event == 'open':
+            target = args[0] if len(args) > 0 else None
+            if isinstance(target, int):
+                if target not in (0, 1, 2):
+                    raise PermissionError('Sandbox Security Restriction: raw file descriptor access is blocked.')
+                return
+            path_str = target.decode('utf-8', 'ignore') if isinstance(target, bytes) else str(target or '')
+            if path_str.startswith('/') or '..' in path_str:
+                raise PermissionError('Sandbox Security Restriction: file access outside sandbox is blocked.')
+
+    sys.addaudithook(_audit_hook)
+
+    def _exec_isolated(compiled_code, namespace):
+        hidden_mods = {}
+        for k in list(sys.modules.keys()):
+            root = k.split('.')[0]
+            if root in _blocked_mod_roots or k in _blocked_mod_roots:
+                hidden_mods[k] = sys.modules.pop(k)
+        _active[0] = True
+        try:
+            exec(compiled_code, namespace, namespace)
+        finally:
+            _active[0] = False
+            sys.modules.update(hidden_mods)
+
+    return _exec_isolated
+
+__ef_exec_isolated = _ef_install_sandbox()
+del _ef_install_sandbox
+`);
 
   // Compile once to catch SyntaxErrors upfront
   pyodide.globals.set('__ef_source', source);
@@ -955,7 +1187,7 @@ _exit_code = 0
 
 try:
     _ns = {"__name__": "__main__"}
-    exec(__ef_compiled, _ns, _ns)
+    __ef_exec_isolated(__ef_compiled, _ns)
 except SystemExit as se:
     if isinstance(se.code, int):
         _exit_code = se.code

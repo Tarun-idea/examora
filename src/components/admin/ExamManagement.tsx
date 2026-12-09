@@ -679,7 +679,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                               ? 'bg-white border-white text-violet-700'
                               : isPartial
                                 ? 'bg-violet-500/40 border-violet-300 text-white'
-                                : 'bg-slate-900/60 border-violet-400/70 text-transparent'
+                                : 'bg-white dark:bg-slate-900/60 border-violet-400/70 text-transparent'
                           }`}
                         >
                           {active ? '✓' : isPartial ? '–' : ''}
@@ -747,7 +747,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                       className={`w-4 h-4 rounded flex items-center justify-center border text-[11px] font-black ${
                         allFilteredSelectedForBulk
                           ? 'bg-violet-600 border-violet-400 text-white'
-                          : 'bg-slate-900/60 border-violet-400/70 text-transparent'
+                          : 'bg-white dark:bg-slate-900/60 border-violet-400/70 text-transparent'
                       }`}
                     >
                       ✓
@@ -758,9 +758,9 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                         : 'Select All Shown Students'}
                     </span>
                   </button>
-                  <span className="font-semibold text-slate-600">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">
                     Selected for Bulk Action:{' '}
-                    <strong className="text-white font-mono">
+                    <strong className="text-slate-900 dark:text-white font-mono">
                       {selectedStudentIdsForBulk.length}
                     </strong>{' '}
                     student(s)
@@ -822,7 +822,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                           className={`w-5 h-5 rounded-md flex items-center justify-center border-2 text-xs font-black cursor-pointer transition-colors ${
                             allFilteredSelectedForBulk
                               ? 'bg-violet-600 border-violet-400 text-white'
-                              : 'bg-slate-900/70 border-violet-400/80 text-transparent hover:border-violet-300'
+                              : 'bg-white dark:bg-slate-900/70 border-violet-400/80 text-transparent hover:border-violet-500 dark:hover:border-violet-300'
                           }`}
                         >
                           ✓
@@ -858,7 +858,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                               className={`w-5 h-5 rounded-md flex items-center justify-center border-2 text-xs font-black cursor-pointer transition-colors ${
                                 isBulkTicked
                                   ? 'bg-violet-600 border-violet-400 text-white'
-                                  : 'bg-slate-900/70 border-violet-400/80 text-transparent hover:border-violet-300'
+                                  : 'bg-white dark:bg-slate-900/70 border-violet-400/80 text-transparent hover:border-violet-500 dark:hover:border-violet-300'
                               }`}
                             >
                               ✓
@@ -880,7 +880,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                                 className={`w-4 h-4 rounded flex items-center justify-center border text-[11px] font-black ${
                                   assignedToTarget
                                     ? 'bg-emerald-500 border-emerald-300 text-slate-950'
-                                    : 'bg-slate-900/80 border-violet-400/80 text-transparent'
+                                    : 'bg-white dark:bg-slate-900/80 border-violet-400/80 text-transparent'
                                 }`}
                               >
                                 ✓
@@ -959,7 +959,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                                       className={`w-3.5 h-3.5 rounded flex items-center justify-center border text-[10px] font-black ${
                                         isAssignedThisExam
                                           ? 'bg-white border-white text-violet-700'
-                                          : 'bg-slate-900/70 border-violet-400/70 text-transparent'
+                                          : 'bg-white dark:bg-slate-900/70 border-violet-400/70 text-transparent'
                                       }`}
                                     >
                                       ✓
