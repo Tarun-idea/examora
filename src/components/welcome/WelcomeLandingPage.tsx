@@ -115,26 +115,10 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
 
             <button
               type="button"
-              onClick={() => onNavigateToLogin('student')}
-              className="px-3.5 sm:px-4 py-2.5 rounded-full bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1C215C] border border-[#E4E1DA] dark:border-purple-400/35 text-[13px] font-bold text-slate-800 dark:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => onNavigateToLogin()}
+              className="px-5 sm:px-6 py-2.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] text-[13px] font-bold text-white shadow-md shadow-violet-600/20 dark:shadow-[0_0_24px_0_rgba(124,58,237,0.7)] transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
-              Student
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigateToLogin('faculty')}
-              className="hidden sm:inline-flex px-3.5 sm:px-4 py-2.5 rounded-full bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1C215C] border border-[#E4E1DA] dark:border-purple-400/35 text-[13px] font-bold text-slate-800 dark:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Faculty
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigateToLogin('admin')}
-              className="px-4 sm:px-5 py-2.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] text-[13px] font-bold text-white shadow-md shadow-violet-600/20 dark:shadow-[0_0_24px_0_rgba(124,58,237,0.7)] transition-all cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Admin Login
+              Log-in
             </button>
           </div>
         </div>

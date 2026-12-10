@@ -19,6 +19,7 @@
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-react": "^6.1.1",
     "JSCPP": "^2.0.9",
+    "autoprefixer": "^10.4.21",
     "compression": "^1.8.2",
     "dotenv": "^17.2.3",
     "esbuild": "^0.28.2",
@@ -32,6 +33,7 @@
     "qrcode": "^1.5.4",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "tailwindcss": "^4.3.3",
     "vite": "^8.3.0"
   },
   "devDependencies": {
@@ -39,8 +41,6 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.21",
-    "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
   },

@@ -3,6 +3,7 @@ import compression from 'compression';
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -32,8 +33,30 @@ process.on('unhandledRejection', (reason) => {
 
 // Keep live-mutated runtime state & admin auth hashes in a hidden, gitignored dot-folder
 // so it persists across container restarts WITHOUT showing up or causing errors in the IDE file tree.
-const DATA_DIR =
-  process.env.EXAMFLOW_DATA_DIR || path.join(__dirname, '.examflow-store');
+// On read-only or non-root Cloud Run filesystems, fall back automatically to os.tmpdir().
+function resolveWritableDataDir(): string {
+  const preferred =
+    process.env.EXAMFLOW_DATA_DIR || path.join(__dirname, '.examflow-store');
+  try {
+    if (!fs.existsSync(preferred)) {
+      fs.mkdirSync(preferred, { recursive: true });
+    }
+    fs.accessSync(preferred, fs.constants.W_OK);
+    return preferred;
+  } catch {
+    const tmpFallback = path.join(os.tmpdir(), 'examflow-store');
+    try {
+      if (!fs.existsSync(tmpFallback)) {
+        fs.mkdirSync(tmpFallback, { recursive: true });
+      }
+    } catch {
+      // ignore fallback mkdir errors
+    }
+    return tmpFallback;
+  }
+}
+
+const DATA_DIR = resolveWritableDataDir();
 const DATA_ASSETS_DIR = path.join(DATA_DIR, 'assets');
 const PUBLIC_ASSETS_DIR = path.join(__dirname, 'public', 'assets');
 const STATE_FILE = path.join(DATA_DIR, 'examflow_shared_state.json');
@@ -3177,7 +3200,7 @@ async function startServer() {
   });
 
   // Minimal Health Check API (no internal server diagnostics or file metadata)
-  app.get('/api/health', (_req, res) => {
+  app.get(['/api/health', '/healthz', '/_ah/health'], (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({ ok: true });
   });
@@ -3919,6 +3942,13 @@ async function startServer() {
     app.use((_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
+  } else if (process.env.NODE_ENV === 'production') {
+    console.warn(
+      '[ExamFlow] Production mode started without dist/index.html. Serving API and health endpoints only.'
+    );
+    app.use((_req, res) => {
+      res.status(503).send('Application build artifacts are unavailable.');
+    });
   } else {
     // Allow browser disk-caching of Vite's content-hashed prebundled deps (?v=...) across page reloads
     app.use('/node_modules/.vite/deps', (req, res, next) => {
@@ -3938,26 +3968,46 @@ async function startServer() {
   const rawPort = Number(process.env.PORT);
   const nginxPort = Number(process.env.NGINX_PORT);
   const defaultAppPort = Number(process.env.DEFAULT_APP_PORT) || 3000;
-  const PORT =
+  const primaryPort =
     Number.isFinite(rawPort) &&
     rawPort > 0 &&
     (!Number.isFinite(nginxPort) || nginxPort <= 0 || rawPort !== nginxPort)
       ? rawPort
       : defaultAppPort;
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(
-      `ExamFlow server running on http://0.0.0.0:${PORT} (prod=${isProd})`
-    );
-  });
-  server.on('error', (err) => {
-    console.error(`[ExamFlow] Failed to bind port ${PORT}:`, err);
-    process.exit(1);
-  });
+  let activeServer: ReturnType<typeof app.listen> | null = null;
+  const listenOnPort = (port: number, allowFallback: boolean) => {
+    const server = app.listen(port, '0.0.0.0', () => {
+      console.log(
+        `ExamFlow server running on http://0.0.0.0:${port} (prod=${isProd})`
+      );
+    });
+    activeServer = server;
+    server.on('error', (err: NodeJS.ErrnoException) => {
+      if (
+        allowFallback &&
+        err?.code === 'EADDRINUSE' &&
+        port !== defaultAppPort
+      ) {
+        console.warn(
+          `[ExamFlow] Port ${port} already in use; falling back to port ${defaultAppPort}.`
+        );
+        listenOnPort(defaultAppPort, false);
+        return;
+      }
+      console.error(`[ExamFlow] Failed to bind port ${port}:`, err);
+      process.exit(1);
+    });
+  };
+  listenOnPort(primaryPort, true);
 
   const handleGracefulShutdown = () => {
     flushServerStateToDiskSync();
-    server.close(() => process.exit(0));
+    if (activeServer) {
+      activeServer.close(() => process.exit(0));
+    } else {
+      process.exit(0);
+    }
   };
   process.once('SIGTERM', handleGracefulShutdown);
   process.once('SIGINT', handleGracefulShutdown);
