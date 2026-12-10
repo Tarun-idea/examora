@@ -17,6 +17,7 @@ import { classifyViolationRisk } from '../../utils/examLogic.ts';
 
 export const ViolationMonitoring: React.FC = () => {
   const state = examStore.getState();
+  const isFaculty = state.currentUser.role === 'faculty';
   const [search, setSearch] = useState<string>('');
   const [examFilter, setExamFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
@@ -121,7 +122,7 @@ export const ViolationMonitoring: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {state.violations.length > 0 && (
+          {!isFaculty && state.violations.length > 0 && (
             <button
               type="button"
               onClick={handleClearAllViolations}
@@ -268,7 +269,7 @@ export const ViolationMonitoring: React.FC = () => {
                 <th className="py-4 px-5">Violation Type</th>
                 <th className="py-4 px-5">Details</th>
                 <th className="py-4 px-5">Risk Level</th>
-                <th className="py-4 px-5 text-right">Action</th>
+                {!isFaculty && <th className="py-4 px-5 text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
@@ -311,67 +312,69 @@ export const ViolationMonitoring: React.FC = () => {
                           {risk.label}
                         </span>
                       </td>
-                      <td className="py-4 px-5 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          {(() => {
-                            const retakeSummary = evaluateStudentExamRetakeState(
-                              state.attempts,
-                              state.retakeRequests || [],
-                              v.studentId,
-                              v.examId
-                            );
-                            if (
-                              !retakeSummary.latestFinishedAttempt ||
-                              retakeSummary.inProgressAttempt
-                            ) {
-                              return null;
-                            }
-                            if (retakeSummary.approvedRequest) {
-                              return (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap shrink-0">
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  Retake Unlocked
-                                </span>
+                      {!isFaculty && (
+                        <td className="py-4 px-5 text-right">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {(() => {
+                              const retakeSummary = evaluateStudentExamRetakeState(
+                                state.attempts,
+                                state.retakeRequests || [],
+                                v.studentId,
+                                v.examId
                               );
-                            }
-                            return (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUnlockRetakeFromViolation(
-                                    v.studentId,
-                                    v.examId,
-                                    v.studentName,
-                                    v.examTitle
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-500/35 bg-purple-50 dark:bg-purple-500/15 hover:bg-purple-100 dark:hover:bg-purple-500/25 text-purple-700 dark:text-purple-300 text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                              >
-                                <Unlock className="w-3.5 h-3.5" />
-                                Unlock Retake
-                              </button>
-                            );
-                          })()}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleDismissViolation(v.id, v.studentName)
-                            }
-                            aria-label={`Dismiss violation for ${v.studentName}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-600 hover:text-red-700 text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Dismiss
-                          </button>
-                        </div>
-                      </td>
+                              if (
+                                !retakeSummary.latestFinishedAttempt ||
+                                retakeSummary.inProgressAttempt
+                              ) {
+                                return null;
+                              }
+                              if (retakeSummary.approvedRequest) {
+                                return (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap shrink-0">
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    Retake Unlocked
+                                  </span>
+                                );
+                              }
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUnlockRetakeFromViolation(
+                                      v.studentId,
+                                      v.examId,
+                                      v.studentName,
+                                      v.examTitle
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-500/35 bg-purple-50 dark:bg-purple-500/15 hover:bg-purple-100 dark:hover:bg-purple-500/25 text-purple-700 dark:text-purple-300 text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                                >
+                                  <Unlock className="w-3.5 h-3.5" />
+                                  Unlock Retake
+                                </button>
+                              );
+                            })()}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDismissViolation(v.id, v.studentName)
+                              }
+                              aria-label={`Dismiss violation for ${v.studentName}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-600 hover:text-red-700 text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Dismiss
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
               ) : (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={isFaculty ? 6 : 7}
                     className="py-10 px-5 text-center text-slate-400 text-xs"
                   >
                     No proctoring violations match the current filter criteria.

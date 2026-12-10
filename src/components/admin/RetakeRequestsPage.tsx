@@ -39,6 +39,7 @@ interface EligibleRetakeCandidate {
 
 export const RetakeRequestsPage: React.FC = () => {
   const state = examStore.getState();
+  const isFaculty = state.currentUser.role === 'faculty';
   const requests = state.retakeRequests || [];
   const maxViolationsLimit = Math.max(
     1,
@@ -323,25 +324,29 @@ export const RetakeRequestsPage: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Review student retake requests for completed or terminated exams, or
-            directly unlock a one-time retake while preserving prior attempt
-            history.
+            {isFaculty
+              ? `Read-only view of student retake requests and Administrator decisions for your assigned sections (${
+                  (state.currentUser.assignedSections || []).join(', ') || 'None'
+                }).`
+              : 'Review student retake requests for completed or terminated exams, or directly unlock a one-time retake while preserving prior attempt history.'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setShowDirectUnlockModal(true);
-            setSelectedCandidateKey(eligibleCandidates[0]?.key || '');
-            setDirectUnlockNote('');
-            setDirectUnlockSearch('');
-          }}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer"
-        >
-          <Unlock className="w-4 h-4" />
-          Direct Unlock Retake
-        </button>
+        {!isFaculty && (
+          <button
+            type="button"
+            onClick={() => {
+              setShowDirectUnlockModal(true);
+              setSelectedCandidateKey(eligibleCandidates[0]?.key || '');
+              setDirectUnlockNote('');
+              setDirectUnlockSearch('');
+            }}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer"
+          >
+            <Unlock className="w-4 h-4" />
+            Direct Unlock Retake
+          </button>
+        )}
       </div>
 
       {/* Feedback Banner */}
@@ -382,7 +387,7 @@ export const RetakeRequestsPage: React.FC = () => {
             {counts.pending}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-            Awaiting Administrator decision
+            Awaiting staff review
           </div>
         </div>
 
@@ -478,7 +483,9 @@ export const RetakeRequestsPage: React.FC = () => {
                   <th className="py-3.5 px-5">Prior Attempt</th>
                   <th className="py-3.5 px-5">Reason &amp; Notes</th>
                   <th className="py-3.5 px-5">Status</th>
-                  <th className="py-3.5 px-5 text-right">Actions</th>
+                  {!isFaculty && (
+                    <th className="py-3.5 px-5 text-right">Actions</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E4E1DA]/80 dark:divide-purple-500/15">
@@ -545,7 +552,7 @@ export const RetakeRequestsPage: React.FC = () => {
                         </p>
                         {req.adminNote && (
                           <p className="mt-1.5 text-[11px] text-purple-700 dark:text-purple-300 font-medium">
-                            Admin note: {req.adminNote}
+                            Reviewer note: {req.adminNote}
                           </p>
                         )}
                       </td>
@@ -564,60 +571,67 @@ export const RetakeRequestsPage: React.FC = () => {
                             minute: '2-digit',
                           })}
                         </div>
+                        {req.reviewedBy && (
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[160px]">
+                            by {req.reviewedBy}
+                          </div>
+                        )}
                       </td>
 
-                      <td className="py-4 px-5 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          {req.status === 'pending' && (
-                            <>
+                      {!isFaculty && (
+                        <td className="py-4 px-5 text-right">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {req.status === 'pending' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openReviewModal('approve', req)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openReviewModal('reject', req)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-500/35 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/15 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  Decline
+                                </button>
+                              </>
+                            )}
+
+                            {req.status === 'approved' && !isConsumed && (
+                              <button
+                                type="button"
+                                onClick={() => openReviewModal('revoke', req)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-white/15 text-slate-700 dark:text-slate-200 hover:bg-red-50 dark:hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                              >
+                                Revoke
+                              </button>
+                            )}
+
+                            {(req.status === 'rejected' ||
+                              req.status === 'revoked') && (
                               <button
                                 type="button"
                                 onClick={() => openReviewModal('approve', req)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-purple-200 dark:border-purple-500/35 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-500/15 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                               >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                Approve
+                                <Unlock className="w-3.5 h-3.5" />
+                                Approve Retake
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => openReviewModal('reject', req)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-500/35 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/15 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                              >
-                                <XCircle className="w-3.5 h-3.5" />
-                                Decline
-                              </button>
-                            </>
-                          )}
+                            )}
 
-                          {req.status === 'approved' && !isConsumed && (
-                            <button
-                              type="button"
-                              onClick={() => openReviewModal('revoke', req)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-white/15 text-slate-700 dark:text-slate-200 hover:bg-red-50 dark:hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                            >
-                              Revoke
-                            </button>
-                          )}
-
-                          {(req.status === 'rejected' ||
-                            req.status === 'revoked') && (
-                            <button
-                              type="button"
-                              onClick={() => openReviewModal('approve', req)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-purple-200 dark:border-purple-500/35 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-500/15 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                            >
-                              <Unlock className="w-3.5 h-3.5" />
-                              Approve Retake
-                            </button>
-                          )}
-
-                          {isConsumed && (
-                            <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
-                              Completed
-                            </span>
-                          )}
-                        </div>
-                      </td>
+                            {isConsumed && (
+                              <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
+                                Completed
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -634,11 +648,11 @@ export const RetakeRequestsPage: React.FC = () => {
               found
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
-              Students whose exams are completed or terminated by proctoring must
-              submit a retake request for your approval, or you can proactively
-              unlock a retake directly below.
+              {isFaculty
+                ? 'Student retake requests and Administrator approval statuses for your assigned sections will appear here.'
+                : 'Students whose exams are completed or terminated by proctoring must submit a retake request for your approval, or you can proactively unlock a retake directly below.'}
             </p>
-            {eligibleCandidates.length > 0 && (
+            {!isFaculty && eligibleCandidates.length > 0 && (
               <div className="pt-1">
                 <button
                   type="button"
@@ -707,7 +721,7 @@ export const RetakeRequestsPage: React.FC = () => {
                 htmlFor="admin-retake-note"
                 className="text-xs font-bold text-slate-700 dark:text-slate-200"
               >
-                Optional Administrator Note (visible to student)
+                Optional Reviewer Note (visible to student)
               </label>
               <textarea
                 id="admin-retake-note"
@@ -763,7 +777,7 @@ export const RetakeRequestsPage: React.FC = () => {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-400">
-                  Direct Administrator Override
+                  {isFaculty ? 'Direct Faculty Override' : 'Direct Administrator Override'}
                 </div>
                 <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
                   Direct Unlock Exam Retake

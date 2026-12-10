@@ -71,6 +71,7 @@ type EvaluationListItem =
 
 export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
   const state = examStore.getState();
+  const isFaculty = state.currentUser.role === 'faculty';
   const [examFilter, setExamFilter] = useState<string>('ALL');
   const [sectionFilter, setSectionFilter] = useState<string>('ALL');
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('ALL');
@@ -87,8 +88,11 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
     string | null
   >(null);
 
-  // All 12 sections A - L
-  const availableSections = ALL_SECTIONS;
+  // Scoped sections for Faculty, all 12 sections A - L for Admin
+  const availableSections =
+    isFaculty && (state.currentUser.assignedSections || []).length > 0
+      ? (state.currentUser.assignedSections || []).map(normalizeSection)
+      : ALL_SECTIONS;
 
   const getStudentSection = (studentId: string): string => {
     const stu = state.students.find((s) => s.id === studentId);
@@ -349,17 +353,19 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
           <div className="flex items-center gap-2.5">
             <Award className="w-6 h-6 text-blue-600" />
             <h1 className="text-2xl font-extrabold text-slate-900">
-              Submissions &amp; Evaluation Station
+              {isFaculty
+                ? 'Submissions & Evaluation (View Only)'
+                : 'Submissions & Evaluation Station'}
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Filter candidates by section, passed, failed, or not completed;
-            grade answers and publish results with automatic pass certificate
-            attachment.
+            {isFaculty
+              ? 'View candidate submissions, filter by section or outcome, and inspect scores, responses, and certificate status for your assigned subjects and sections.'
+              : 'Filter candidates by section, passed, failed, or not completed; grade answers and publish results with automatic pass certificate attachment.'}
           </p>
         </div>
 
-        {activeAttempt && (
+        {!isFaculty && activeAttempt && (
           <button
             type="button"
             onClick={handlePublishSelected}
@@ -468,7 +474,7 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
             </div>
           </div>
 
-          {examFilter !== 'ALL' && (
+          {!isFaculty && examFilter !== 'ALL' && (
             <button
               type="button"
               onClick={() => {
@@ -745,6 +751,9 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                         </span>
                       );
                     }
+                    if (isFaculty) {
+                      return null;
+                    }
                     return (
                       <button
                         type="button"
@@ -770,46 +779,47 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                     );
                   })()}
 
-                  {confirmDeleteAttemptId === activeAttempt.id ? (
-                    <div className="flex items-center gap-2 bg-red-50 border border-red-200 px-3 py-1.5 rounded-xl">
-                      <span className="text-[11px] font-bold text-red-700">
-                        Delete record?
-                      </span>
+                  {!isFaculty &&
+                    (confirmDeleteAttemptId === activeAttempt.id ? (
+                      <div className="flex items-center gap-2 bg-red-50 border border-red-200 px-3 py-1.5 rounded-xl">
+                        <span className="text-[11px] font-bold text-red-700">
+                          Delete record?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const studentName = activeAttempt.studentName;
+                            const ok = examStore.deleteAttempt(activeAttempt.id);
+                            setConfirmDeleteAttemptId(null);
+                            if (ok) {
+                              setSelectedItemId('');
+                              setSavedNotice(
+                                `Deleted evaluation & result record for ${studentName}.`
+                              );
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteAttemptId(null)}
+                          className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-bold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        onClick={() => {
-                          const studentName = activeAttempt.studentName;
-                          const ok = examStore.deleteAttempt(activeAttempt.id);
-                          setConfirmDeleteAttemptId(null);
-                          if (ok) {
-                            setSelectedItemId('');
-                            setSavedNotice(
-                              `Deleted evaluation & result record for ${studentName}.`
-                            );
-                          }
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
+                        onClick={() => setConfirmDeleteAttemptId(activeAttempt.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        Confirm Delete
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Attempt
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteAttemptId(null)}
-                        className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-bold cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteAttemptId(activeAttempt.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Delete Attempt
-                    </button>
-                  )}
+                    ))}
                 </div>
               </div>
             </div>
@@ -887,14 +897,24 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
               >
                 Overall Evaluator Remarks (Included on Student Result Report)
               </label>
-              <input
-                id="overall-feedback-input"
-                type="text"
-                value={feedbackDraft}
-                onChange={(e) => setFeedbackDraft(e.target.value)}
-                placeholder="Enter overall assessment feedback for the student..."
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
-              />
+              {isFaculty ? (
+                <div className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700">
+                  {activeAttempt.overallFeedback || (
+                    <span className="italic text-slate-400">
+                      No overall evaluator remarks recorded yet.
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <input
+                  id="overall-feedback-input"
+                  type="text"
+                  value={feedbackDraft}
+                  onChange={(e) => setFeedbackDraft(e.target.value)}
+                  placeholder="Enter overall assessment feedback for the student..."
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+              )}
             </div>
 
             {/* Question-by-Question Responses & Manual Grading Controls */}
@@ -923,30 +943,35 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <label
-                          htmlFor={`grade-${q.id}`}
-                          className="text-xs font-semibold text-slate-500"
-                        >
+                        <span className="text-xs font-semibold text-slate-500">
                           Awarded:
-                        </label>
-                        <input
-                          id={`grade-${q.id}`}
-                          type="number"
-                          min={0}
-                          max={q.marks}
-                          value={awarded}
-                          onChange={(e) =>
-                            handleAwardMarksChange(
-                              q.id,
-                              Number(e.target.value),
-                              ans?.instructorFeedback
-                            )
-                          }
-                          className="w-16 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-mono font-bold text-center text-slate-900"
-                        />
-                        <span className="text-xs text-slate-400 font-mono">
-                          / {q.marks}
                         </span>
+                        {isFaculty ? (
+                          <span className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-mono font-bold text-slate-900">
+                            {awarded} / {q.marks}
+                          </span>
+                        ) : (
+                          <>
+                            <input
+                              id={`grade-${q.id}`}
+                              type="number"
+                              min={0}
+                              max={q.marks}
+                              value={awarded}
+                              onChange={(e) =>
+                                handleAwardMarksChange(
+                                  q.id,
+                                  Number(e.target.value),
+                                  ans?.instructorFeedback
+                                )
+                              }
+                              className="w-16 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-mono font-bold text-center text-slate-900"
+                            />
+                            <span className="text-xs text-slate-400 font-mono">
+                              / {q.marks}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -991,15 +1016,26 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                             </span>
                           )}
                         </div>
-                        <input
-                          type="text"
-                          value={ans?.instructorFeedback || ''}
-                          onChange={(e) =>
-                            handleAwardMarksChange(q.id, awarded, e.target.value)
-                          }
-                          placeholder="Add instructor rubric feedback for this response..."
-                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
-                        />
+                        {isFaculty ? (
+                          ans?.instructorFeedback ? (
+                            <div className="px-3.5 py-2 rounded-xl bg-blue-50/60 border border-blue-200/70 text-xs text-slate-700">
+                              <span className="font-bold text-blue-800">
+                                Evaluator Note:{' '}
+                              </span>
+                              {ans.instructorFeedback}
+                            </div>
+                          ) : null
+                        ) : (
+                          <input
+                            type="text"
+                            value={ans?.instructorFeedback || ''}
+                            onChange={(e) =>
+                              handleAwardMarksChange(q.id, awarded, e.target.value)
+                            }
+                            placeholder="Add instructor rubric feedback for this response..."
+                            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
+                          />
+                        )}
                       </div>
                     )}
 

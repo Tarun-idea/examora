@@ -23,6 +23,7 @@ import {
   Upload,
   RefreshCw,
   AlertCircle,
+  RotateCcw,
 } from 'lucide-react';
 import { examStore } from '../../services/examStore.ts';
 import { preloadFirebaseModule } from '../../services/firebaseLoader.ts';
@@ -39,6 +40,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const { isDarkMode } = useThemeMode();
   const state = examStore.getState();
+  const isAdmin = state.currentUser.role === 'admin';
+  const isFaculty = state.currentUser.role === 'faculty';
   const cloudSync = examStore.getCloudSyncStatus();
   const [timeframe, setTimeframe] = useState<'6m' | '1y'>('6m');
   const [restoreFeedback, setRestoreFeedback] = useState<{
@@ -184,14 +187,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return <Database className="w-4 h-4 text-cyan-700 dark:text-cyan-400" />;
   };
 
+  const pendingRetakesCount = (state.retakeRequests || []).filter(
+    (r) => r.status === 'pending'
+  ).length;
+
   const quickModules = [
-    {
-      label: 'New Exam',
-      sub: 'Schedule paper',
-      icon: Trophy,
-      color: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30',
-      action: onOpenCreateExam,
-    },
+    ...(isAdmin
+      ? [
+          {
+            label: 'New Exam',
+            sub: 'Schedule paper',
+            icon: Trophy,
+            color:
+              'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30',
+            action: onOpenCreateExam,
+          },
+        ]
+      : [
+          {
+            label: 'Exams',
+            sub: `${totalExams} in scope`,
+            icon: Trophy,
+            color:
+              'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30',
+            action: () => onNavigate('admin-exams'),
+          },
+        ]),
     {
       label: 'Questions',
       sub: `${totalQuestions} items`,
@@ -199,27 +220,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       color: 'text-cyan-700 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-500/15 border-cyan-200 dark:border-cyan-500/30',
       action: () => onNavigate('admin-questions'),
     },
-    {
-      label: 'Subjects',
-      sub: `${totalSubjects} active`,
-      icon: BookOpen,
-      color: 'text-violet-700 dark:text-purple-400 bg-violet-50 dark:bg-purple-500/15 border-violet-200 dark:border-purple-500/30',
-      action: () => onNavigate('admin-subjects'),
-    },
+    ...(isAdmin
+      ? [
+          {
+            label: 'Subjects',
+            sub: `${totalSubjects} active`,
+            icon: BookOpen,
+            color:
+              'text-violet-700 dark:text-purple-400 bg-violet-50 dark:bg-purple-500/15 border-violet-200 dark:border-purple-500/30',
+            action: () => onNavigate('admin-subjects'),
+          },
+        ]
+      : [
+          {
+            label: 'Retakes',
+            sub: `${pendingRetakesCount} pending`,
+            icon: RotateCcw,
+            color:
+              'text-violet-700 dark:text-purple-400 bg-violet-50 dark:bg-purple-500/15 border-violet-200 dark:border-purple-500/30',
+            action: () => onNavigate('admin-retakes'),
+          },
+        ]),
     {
       label: 'Students',
-      sub: `${totalStudents} enrolled`,
+      sub: `${totalStudents} ${isFaculty ? 'in scope' : 'enrolled'}`,
       icon: Users,
       color: 'text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 border-indigo-200 dark:border-indigo-500/30',
       action: () => onNavigate('admin-students'),
     },
-    {
-      label: 'Certificates',
-      sub: `${state.certificates.length} issued`,
-      icon: Award,
-      color: 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30',
-      action: () => onNavigate('admin-certificates'),
-    },
+    ...(isAdmin
+      ? [
+          {
+            label: 'Certificates',
+            sub: `${state.certificates.length} issued`,
+            icon: Award,
+            color:
+              'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30',
+            action: () => onNavigate('admin-certificates'),
+          },
+        ]
+      : [
+          {
+            label: 'Results',
+            sub: `${passRate}% pass rate`,
+            icon: Award,
+            color:
+              'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30',
+            action: () => onNavigate('admin-leaderboard'),
+          },
+        ]),
     {
       label: 'Violations',
       sub: 'Proctor logs',
@@ -231,10 +280,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const readinessBars = [
     {
-      label: `Subjects & Cohorts (${totalSubjects} Active)`,
+      label: isFaculty
+        ? `Assigned Subjects (${totalSubjects} Active)`
+        : `Subjects & Cohorts (${totalSubjects} Active)`,
       pct: subjectsBarPct,
       gradient: 'linear-gradient(90deg, #8B5CF6 0%, #A855F7 100%)',
-      tab: 'admin-subjects',
+      tab: isAdmin ? 'admin-subjects' : 'admin-exams',
     },
     {
       label: `MCQ, Descriptive & Coding Bank (${totalQuestions} Items)`,
@@ -267,32 +318,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             Welcome back, {state.currentUser.name || 'Admin'}!
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Keep going! Manage examinations, track live progress, and ensure proctored excellence.
+            {isFaculty
+              ? `View-Only Access · Subjects: ${
+                  state.subjects.map((s) => s.code).join(', ') || 'None'
+                } · Sections ${
+                  (state.currentUser.assignedSections || []).join(', ') || 'None'
+                }`
+              : 'Keep going! Manage examinations, track live progress, and ensure proctored excellence.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenCreateExam}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] text-white text-xs font-bold shadow-md shadow-violet-600/20 dark:shadow-[0_0_22px_-3px_rgba(124,58,237,0.65)] transition-all cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            Create Examination
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenCreateExam}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] text-white text-xs font-bold shadow-md shadow-violet-600/20 dark:shadow-[0_0_22px_-3px_rgba(124,58,237,0.65)] transition-all cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              Create Examination
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigate('admin-students')}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#141842] dark:hover:bg-[#1D225C] border border-[#E4E1DA] dark:border-purple-400/35 text-slate-800 dark:text-slate-100 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
           >
             <Users className="w-4 h-4 text-violet-600 dark:text-purple-300" />
-            Manage Students
+            {isFaculty ? 'Assigned Students' : 'Manage Students'}
           </button>
         </div>
       </div>
 
-      {/* Cloud Data Recovery Card (Shown when local container restarted empty or after a restore action) */}
-      {(isDatasetEmpty || restoreFeedback) && (
+      {/* Cloud Data Recovery Card (Super Admin only — shown when local container restarted empty or after a restore action) */}
+      {isAdmin && (isDatasetEmpty || restoreFeedback) && (
         <div className="rounded-2xl bg-white dark:bg-[#11153B] border border-cyan-200 dark:border-cyan-400/35 p-5 shadow-sm dark:shadow-lg space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
@@ -575,7 +634,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             ) : (
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-                Create your first examination paper to assign it to Sections A–L.
+                {isFaculty
+                  ? 'No examinations have been scheduled yet for your assigned subjects and sections.'
+                  : 'Create your first examination paper to assign it to Sections A–L.'}
               </p>
             )}
           </div>
@@ -583,12 +644,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() =>
-              featuredExam ? onNavigate('admin-exams') : onOpenCreateExam()
+              featuredExam || isFaculty
+                ? onNavigate('admin-exams')
+                : onOpenCreateExam()
             }
             className="w-full py-3 px-5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-violet-600/20 dark:shadow-[0_0_22px_-3px_rgba(124,58,237,0.6)] transition-all cursor-pointer"
           >
             <span>
-              {featuredExam ? 'View Details' : 'Schedule Examination'}
+              {featuredExam || isFaculty
+                ? 'View Examinations'
+                : 'Schedule Examination'}
             </span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
@@ -815,15 +880,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 ) : (
                   <tr>
                     <td colSpan={5} className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                      No examinations created yet.{' '}
-                      <button
-                        type="button"
-                        onClick={onOpenCreateExam}
-                        className="text-violet-700 dark:text-purple-300 font-semibold underline cursor-pointer"
-                      >
-                        Create Examination
-                      </button>{' '}
-                      to schedule your first live assessment.
+                      {isFaculty ? (
+                        'No examinations scheduled yet for your assigned subjects and sections.'
+                      ) : (
+                        <>
+                          No examinations created yet.{' '}
+                          <button
+                            type="button"
+                            onClick={onOpenCreateExam}
+                            className="text-violet-700 dark:text-purple-300 font-semibold underline cursor-pointer"
+                          >
+                            Create Examination
+                          </button>{' '}
+                          to schedule your first live assessment.
+                        </>
+                      )}
                     </td>
                   </tr>
                 )}

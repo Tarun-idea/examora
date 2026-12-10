@@ -22,7 +22,7 @@ import { ThemeModeToggle } from '../common/ThemeModeToggle.tsx';
 import { GlobalFooter } from '../common/GlobalFooter.tsx';
 
 interface WelcomeLandingPageProps {
-  onNavigateToLogin: (role?: 'admin' | 'student') => void;
+  onNavigateToLogin: (role?: 'admin' | 'faculty' | 'student') => void;
 }
 
 export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
@@ -110,21 +110,29 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
           </nav>
 
           {/* Right Login & Theme Controls */}
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <ThemeModeToggle className="rounded-full" />
 
             <button
               type="button"
               onClick={() => onNavigateToLogin('student')}
-              className="px-4 sm:px-5 py-2.5 rounded-full bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1C215C] border border-[#E4E1DA] dark:border-purple-400/35 text-[13px] font-bold text-slate-800 dark:text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="px-3.5 sm:px-4 py-2.5 rounded-full bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1C215C] border border-[#E4E1DA] dark:border-purple-400/35 text-[13px] font-bold text-slate-800 dark:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              Student Login
+              Student
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateToLogin('faculty')}
+              className="hidden sm:inline-flex px-3.5 sm:px-4 py-2.5 rounded-full bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1C215C] border border-[#E4E1DA] dark:border-purple-400/35 text-[13px] font-bold text-slate-800 dark:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Faculty
             </button>
 
             <button
               type="button"
               onClick={() => onNavigateToLogin('admin')}
-              className="px-4 sm:px-5 py-2.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] text-[13px] font-bold text-white shadow-md shadow-violet-600/20 dark:shadow-[0_0_24px_0_rgba(124,58,237,0.7)] transition-all cursor-pointer whitespace-nowrap"
+              className="px-4 sm:px-5 py-2.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] text-[13px] font-bold text-white shadow-md shadow-violet-600/20 dark:shadow-[0_0_24px_0_rgba(124,58,237,0.7)] transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               Admin Login
             </button>
@@ -363,8 +371,8 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
                   Ready to sign in to your workspace?
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
-                  Students can access assigned exams, Hall Tickets, and published
-                  certificates. Administrators manage cohorts, papers, and results.
+                  Students access assigned exams, Hall Tickets, and certificates. Subject
+                  Faculty manage assigned subjects &amp; sections. Super Admins oversee the platform.
                 </p>
               </div>
             </div>
@@ -376,6 +384,13 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
               >
                 <FileText className="w-4 h-4" />
                 Student Portal
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateToLogin('faculty')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#F3F1EC] hover:bg-[#E7E4DC] dark:bg-[#141842] dark:hover:bg-[#1D225C] border border-[#E4E1DA] dark:border-purple-400/35 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Faculty Portal
               </button>
               <button
                 type="button"

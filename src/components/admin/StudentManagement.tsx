@@ -26,6 +26,7 @@ import {
 
 export const StudentManagement: React.FC = () => {
   const state = examStore.getState();
+  const isFaculty = state.currentUser.role === 'faculty';
   const [search, setSearch] = useState<string>('');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
 
@@ -273,12 +274,15 @@ export const StudentManagement: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <Users className="w-6 h-6 text-[#7C3AED] dark:text-purple-400" />
             <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
-              Student Management
+              {isFaculty ? 'Assigned Section Students' : 'Student Management'}
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
-            Enrolled students, edit student details, eligibility status, and
-            bulk Google Sheets / CSV imports.
+            {isFaculty
+              ? `Read-only roster for your assigned sections (${
+                  (state.currentUser.assignedSections || []).join(', ') || 'None'
+                }). Student enrollment and passwords are managed by the Super Admin.`
+              : 'Enrolled students, edit student details, eligibility status, and bulk Google Sheets / CSV imports.'}
           </p>
         </div>
 
@@ -292,23 +296,27 @@ export const StudentManagement: React.FC = () => {
             Google Sheets Export &amp; Tools
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowCsvModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1B2158] border border-[#E4E1DA] dark:border-purple-500/35 text-slate-800 dark:text-slate-100 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs dark:shadow-none"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            Import Google Sheets / CSV
-          </button>
+          {!isFaculty && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowCsvModal(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1B2158] border border-[#E4E1DA] dark:border-purple-500/35 text-slate-800 dark:text-slate-100 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs dark:shadow-none"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                Import Google Sheets / CSV
+              </button>
 
-          <button
-            type="button"
-            onClick={openAddStudentModal}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:from-[#8B5CF6] hover:to-[#6366F1] text-white text-xs font-bold shadow-sm dark:shadow-[0_0_20px_rgba(124,58,237,0.45)] transition-all cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Add Student
-          </button>
+              <button
+                type="button"
+                onClick={openAddStudentModal}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:from-[#8B5CF6] hover:to-[#6366F1] text-white text-xs font-bold shadow-sm dark:shadow-[0_0_20px_rgba(124,58,237,0.45)] transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Add Student
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -378,7 +386,7 @@ export const StudentManagement: React.FC = () => {
                 <th className="py-4 px-5">Department</th>
                 <th className="py-4 px-5">Year &amp; Sec</th>
                 <th className="py-4 px-5">Status</th>
-                <th className="py-4 px-5 text-right">Actions</th>
+                {!isFaculty && <th className="py-4 px-5 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E4E1DA]/80 dark:divide-purple-500/15 text-xs">
@@ -395,7 +403,7 @@ export const StudentManagement: React.FC = () => {
                       {showSectionDivider && (
                         <tr className="bg-[#FAF9F7] dark:bg-[#121740] border-y border-[#E4E1DA] dark:border-purple-500/25">
                           <td
-                            colSpan={7}
+                            colSpan={isFaculty ? 6 : 7}
                             className="py-2.5 px-5 text-[11px] font-extrabold tracking-wide text-[#7C3AED] dark:text-purple-200"
                           >
                             Section {sec}
@@ -436,46 +444,48 @@ export const StudentManagement: React.FC = () => {
                         {stu.status}
                       </span>
                     </td>
-                    <td className="py-4 px-5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openEditStudentModal(stu)}
-                          aria-label={`Edit ${stu.name}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 dark:bg-purple-500/20 dark:hover:bg-purple-500/35 border border-violet-200 dark:border-purple-400/40 text-violet-700 dark:text-purple-200 dark:hover:text-white text-xs font-bold cursor-pointer transition-colors"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          Edit
-                        </button>
+                    {!isFaculty && (
+                      <td className="py-4 px-5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditStudentModal(stu)}
+                            aria-label={`Edit ${stu.name}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 dark:bg-purple-500/20 dark:hover:bg-purple-500/35 border border-violet-200 dark:border-purple-400/40 text-violet-700 dark:text-purple-200 dark:hover:text-white text-xs font-bold cursor-pointer transition-colors"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => examStore.toggleStudentStatus(stu.id)}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
-                            stu.status === 'Active'
-                              ? 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/40 dark:hover:bg-amber-500/30'
-                              : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/40 dark:hover:bg-emerald-500/30'
-                          }`}
-                        >
-                          {stu.status === 'Active' ? 'Deactivate' : 'Activate'}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => examStore.toggleStudentStatus(stu.id)}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                              stu.status === 'Active'
+                                ? 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/40 dark:hover:bg-amber-500/30'
+                                : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/40 dark:hover:bg-emerald-500/30'
+                            }`}
+                          >
+                            {stu.status === 'Active' ? 'Deactivate' : 'Activate'}
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            examStore.deleteStudent(stu.id);
-                            setBannerMsg(
-                              `Deleted student ${stu.name} (${stu.studentId}) from the list.`
-                            );
-                          }}
-                          title={`Delete ${stu.name}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/20 dark:hover:bg-rose-500/35 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 dark:hover:text-white text-xs font-bold cursor-pointer transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Delete
-                        </button>
-                      </div>
-                    </td>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              examStore.deleteStudent(stu.id);
+                              setBannerMsg(
+                                `Deleted student ${stu.name} (${stu.studentId}) from the list.`
+                              );
+                            }}
+                            title={`Delete ${stu.name}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/20 dark:hover:bg-rose-500/35 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 dark:hover:text-white text-xs font-bold cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    )}
                       </tr>
                     </React.Fragment>
                   );
@@ -483,15 +493,24 @@ export const StudentManagement: React.FC = () => {
               ) : (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={isFaculty ? 6 : 7}
                     className="py-12 text-center text-xs text-slate-600 dark:text-slate-300"
                   >
-                    No students registered yet. Click{' '}
-                    <strong className="text-slate-900 dark:text-white">Add Student</strong> or{' '}
-                    <strong className="text-slate-900 dark:text-white">
-                      Import Google Sheets / CSV
-                    </strong>{' '}
-                    to add live student records.
+                    {isFaculty ? (
+                      'No students enrolled in your assigned sections match this filter.'
+                    ) : (
+                      <>
+                        No students registered yet. Click{' '}
+                        <strong className="text-slate-900 dark:text-white">
+                          Add Student
+                        </strong>{' '}
+                        or{' '}
+                        <strong className="text-slate-900 dark:text-white">
+                          Import Google Sheets / CSV
+                        </strong>{' '}
+                        to add live student records.
+                      </>
+                    )}
                   </td>
                 </tr>
               )}

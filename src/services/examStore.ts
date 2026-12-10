@@ -13,6 +13,7 @@ import { loadFirebaseModule } from './firebaseLoader.ts';
 export const ALL_SECTIONS: string[] = Array.from({ length: 12 }, (_, i) =>
   String.fromCharCode(65 + i)
 );
+export const SECTION_OPTIONS = ALL_SECTIONS;
 
 export function normalizeSection(sec?: string): string {
   if (!sec) return 'A';
@@ -59,8 +60,12 @@ export interface UserProfile {
   id: string;
   name: string;
   email: string;
-  role: 'admin' | 'student';
+  role: 'admin' | 'faculty' | 'student';
   studentId?: string;
+  staffId?: string;
+  designation?: string;
+  assignedSubjectIds?: string[];
+  assignedSections?: string[];
   department?: string;
   year?: string;
   section?: string;
@@ -76,6 +81,35 @@ export interface UserProfile {
   githubUrl?: string;
   skills?: string;
   bio?: string;
+}
+
+export interface FacultyMember {
+  id: string;
+  staffId: string;
+  name: string;
+  email: string;
+  department: string;
+  designation: string;
+  role: 'faculty';
+  assignedSubjectIds: string[];
+  assignedSections: string[];
+  status: 'Active' | 'Inactive';
+  password?: string;
+  hasPassword?: boolean;
+  sessionVersion?: number;
+  createdAt: string;
+  updatedAtMs?: number;
+}
+
+export interface StaffAuditEntry {
+  id: string;
+  actorId: string;
+  actorName: string;
+  actorRole: 'admin' | 'faculty';
+  action: string;
+  target: string;
+  timestamp: string;
+  updatedAtMs?: number;
 }
 
 export interface Subject {
@@ -144,6 +178,8 @@ export interface Exam {
   assignedCohorts: string[];
   autoPublishAt?: string;
   webcamProctoring: boolean;
+  createdById?: string;
+  createdByName?: string;
   updatedAtMs?: number;
 }
 
@@ -181,6 +217,8 @@ export interface Question {
   constraints?: string;
   testCases?: TestCase[];
   hiddenTestCaseCount?: number;
+  createdById?: string;
+  createdByName?: string;
   updatedAtMs?: number;
 }
 
@@ -230,6 +268,8 @@ export interface ExamAttempt {
   terminationReason?: string;
   retakeRequestId?: string;
   overallFeedback?: string;
+  evaluatedById?: string;
+  evaluatedByName?: string;
   updatedAtMs?: number;
 }
 
@@ -261,6 +301,7 @@ export interface RetakeRequest {
   requestedAt: string;
   reviewedAt?: string;
   reviewedBy?: string;
+  reviewedById?: string;
   consumedAt?: string;
   retakeAttemptId?: string;
   updatedAtMs?: number;
@@ -452,6 +493,7 @@ export interface ExamStoreState {
   currentUser: UserProfile;
   subjects: Subject[];
   students: StudentRecord[];
+  faculty: FacultyMember[];
   exams: Exam[];
   questions: Question[];
   attempts: ExamAttempt[];
@@ -460,6 +502,7 @@ export interface ExamStoreState {
   certificates: CertificateRecord[];
   certificateTemplate: CertificateTemplateConfig;
   activities: ActivityLog[];
+  staffAuditLogs: StaffAuditEntry[];
   settings: PlatformSettings;
   deletedIds?: string[];
   deletedTimestamps?: Record<string, number>;
@@ -483,6 +526,14 @@ export function makeDeterministicStudentDocId(studentId: string): string {
   return `stu-${cleaned || Date.now()}`;
 }
 
+export function makeDeterministicFacultyDocId(staffId: string): string {
+  const cleaned = staffId
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  return `fac-${cleaned || Date.now()}`;
+}
+
 export function normalizeAndDedupeSections(cohorts?: string[]): string[] {
   if (!Array.isArray(cohorts)) {
     return ['A'];
@@ -492,6 +543,170 @@ export function normalizeAndDedupeSections(cohorts?: string[]): string[] {
   }
   const normalizedSet = new Set(cohorts.map((c) => normalizeSection(c)));
   return ALL_SECTIONS.filter((sec) => normalizedSet.has(sec));
+}
+
+export interface FacultyScopeLike {
+  assignedSubjectIds?: string[];
+  assignedSections?: string[];
+}
+
+export function isSubjectInFacultyScope(
+  faculty: FacultyScopeLike,
+  subjectId?: string
+): boolean {
+  if (!subjectId) return false;
+  const subSet = new Set(faculty.assignedSubjectIds || []);
+  return subSet.has(subjectId);
+}
+
+export function isSectionInFacultyScope(
+  faculty: FacultyScopeLike,
+  section?: string
+): boolean {
+  const secSet = new Set(
+    normalizeAndDedupeSections(faculty.assignedSections || [])
+  );
+  if (secSet.size === 0) return false;
+  return secSet.has(normalizeSection(section || 'A'));
+}
+
+export function isExamInFacultyScope(
+  faculty: FacultyScopeLike,
+  exam: Pick<Exam, 'subjectId' | 'assignedCohorts' | 'assignedStudentIds'>,
+  students: Pick<StudentRecord, 'id' | 'section'>[] = []
+): boolean {
+  if (!isSubjectInFacultyScope(faculty, exam.subjectId)) return false;
+  const secSet = new Set(
+    normalizeAndDedupeSections(faculty.assignedSections || [])
+  );
+  if (secSet.size === 0) return false;
+
+  const examCohorts = normalizeAndDedupeSections(exam.assignedCohorts || []);
+  if (examCohorts.some((sec) => secSet.has(sec))) {
+    return true;
+  }
+
+  const assignedStudentIds = Array.isArray(exam.assignedStudentIds)
+    ? exam.assignedStudentIds
+    : [];
+  if (assignedStudentIds.length > 0 && students.length > 0) {
+    const stuById = new Map(students.map((s) => [s.id, s]));
+    if (
+      assignedStudentIds.some((sid) => {
+        const stu = stuById.get(sid);
+        return stu ? secSet.has(normalizeSection(stu.section)) : false;
+      })
+    ) {
+      return true;
+    }
+  }
+
+  // Unassigned draft exams for an assigned subject remain visible to that subject's faculty
+  return examCohorts.length === 0 && assignedStudentIds.length === 0;
+}
+
+export function isAttemptInFacultyScope(
+  faculty: FacultyScopeLike,
+  attempt: Pick<ExamAttempt, 'examId' | 'studentId'>,
+  exams: Pick<Exam, 'id' | 'subjectId' | 'assignedCohorts' | 'assignedStudentIds'>[],
+  students: Pick<StudentRecord, 'id' | 'section'>[]
+): boolean {
+  const exam = exams.find((e) => e.id === attempt.examId);
+  if (!exam || !isExamInFacultyScope(faculty, exam, students)) return false;
+  const stu = students.find((s) => s.id === attempt.studentId);
+  if (!stu) return false;
+  return isSectionInFacultyScope(faculty, stu.section);
+}
+
+export function isViolationInFacultyScope(
+  faculty: FacultyScopeLike,
+  violation: Pick<ViolationEvent, 'examId' | 'studentId'>,
+  exams: Pick<Exam, 'id' | 'subjectId' | 'assignedCohorts' | 'assignedStudentIds'>[],
+  students: Pick<StudentRecord, 'id' | 'section'>[]
+): boolean {
+  const exam = exams.find((e) => e.id === violation.examId);
+  if (!exam || !isExamInFacultyScope(faculty, exam, students)) return false;
+  const stu = students.find((s) => s.id === violation.studentId);
+  if (!stu) return false;
+  return isSectionInFacultyScope(faculty, stu.section);
+}
+
+export function isRetakeInFacultyScope(
+  faculty: FacultyScopeLike,
+  req: Pick<RetakeRequest, 'examId' | 'studentId' | 'section'>,
+  exams: Pick<Exam, 'id' | 'subjectId' | 'assignedCohorts' | 'assignedStudentIds'>[],
+  students: Pick<StudentRecord, 'id' | 'section'>[]
+): boolean {
+  const exam = exams.find((e) => e.id === req.examId);
+  if (!exam || !isExamInFacultyScope(faculty, exam, students)) return false;
+  const stu = students.find((s) => s.id === req.studentId);
+  const resolvedSection = stu?.section || req.section;
+  if (!resolvedSection) return false;
+  return isSectionInFacultyScope(faculty, resolvedSection);
+}
+
+export function filterStateForFacultyScope(
+  source: Partial<ExamStoreState>,
+  faculty: FacultyScopeLike
+): Omit<ExamStoreState, 'isAuthenticated' | 'currentUser'> {
+  const seed = createInitialSeedState();
+  const allStudents = Array.isArray(source.students) ? source.students : [];
+  const allSubjects = Array.isArray(source.subjects) ? source.subjects : [];
+  const allExams = Array.isArray(source.exams) ? source.exams : [];
+  const allQuestions = Array.isArray(source.questions) ? source.questions : [];
+  const allAttempts = Array.isArray(source.attempts) ? source.attempts : [];
+  const allViolations = Array.isArray(source.violations) ? source.violations : [];
+  const allRetakes = Array.isArray(source.retakeRequests) ? source.retakeRequests : [];
+  const allCerts = Array.isArray(source.certificates) ? source.certificates : [];
+
+  const scopedSubjects = allSubjects.filter((s) =>
+    isSubjectInFacultyScope(faculty, s.id)
+  );
+  const scopedStudents = allStudents.filter((s) =>
+    isSectionInFacultyScope(faculty, s.section)
+  );
+  const scopedExams = allExams.filter((e) =>
+    isExamInFacultyScope(faculty, e, allStudents)
+  );
+  const scopedExamIds = new Set(scopedExams.map((e) => e.id));
+  const scopedSubjectIds = new Set(scopedSubjects.map((s) => s.id));
+
+  const scopedQuestions = allQuestions.filter(
+    (q) => scopedExamIds.has(q.examId) && scopedSubjectIds.has(q.subjectId)
+  );
+  const scopedAttempts = allAttempts.filter((a) =>
+    isAttemptInFacultyScope(faculty, a, allExams, allStudents)
+  );
+  const scopedAttemptIds = new Set(scopedAttempts.map((a) => a.id));
+  const scopedViolations = allViolations.filter((v) =>
+    isViolationInFacultyScope(faculty, v, allExams, allStudents)
+  );
+  const scopedRetakes = allRetakes.filter((r) =>
+    isRetakeInFacultyScope(faculty, r, allExams, allStudents)
+  );
+  const scopedCerts = allCerts.filter((c) => scopedAttemptIds.has(c.attemptId));
+
+  return {
+    subjects: scopedSubjects,
+    students: scopedStudents,
+    faculty: [],
+    exams: scopedExams,
+    questions: scopedQuestions,
+    attempts: scopedAttempts,
+    violations: scopedViolations,
+    retakeRequests: scopedRetakes,
+    certificates: scopedCerts,
+    certificateTemplate: source.certificateTemplate || seed.certificateTemplate,
+    activities: Array.isArray(source.activities) ? source.activities.slice(0, 20) : [],
+    staffAuditLogs: [],
+    settings: source.settings || seed.settings,
+    deletedIds: Array.isArray(source.deletedIds) ? source.deletedIds : [],
+    deletedTimestamps: source.deletedTimestamps || {},
+    settingsUpdatedAt: source.settingsUpdatedAt || 0,
+    templateUpdatedAt: source.templateUpdatedAt || 0,
+    adminUpdatedAt: source.adminUpdatedAt || 0,
+    publicSummary: source.publicSummary,
+  };
 }
 
 const LEGACY_PURGED_QUESTION_IDS = new Set([
@@ -924,9 +1139,32 @@ export function mergeSharedPlatformState(
           ...(current.certificateTemplate || {}),
         };
 
+  const faculty = mergeArrayById<FacultyMember>(
+    current.faculty || [],
+    incoming.faculty || [],
+    deletedSet
+  ).map((f) => ({
+    ...f,
+    role: 'faculty' as const,
+    assignedSubjectIds: Array.isArray(f.assignedSubjectIds)
+      ? Array.from(new Set(f.assignedSubjectIds.filter(Boolean)))
+      : [],
+    assignedSections: normalizeAndDedupeSections(f.assignedSections || []),
+    status: f.status === 'Inactive' ? ('Inactive' as const) : ('Active' as const),
+  }));
+
+  const staffAuditLogs = mergeArrayById<StaffAuditEntry>(
+    current.staffAuditLogs || [],
+    incoming.staffAuditLogs || [],
+    deletedSet
+  )
+    .sort((a, b) => Number(b.updatedAtMs || 0) - Number(a.updatedAtMs || 0))
+    .slice(0, 120);
+
   return {
     subjects,
     students,
+    faculty,
     exams,
     questions,
     attempts,
@@ -935,6 +1173,7 @@ export function mergeSharedPlatformState(
     certificates,
     certificateTemplate,
     activities,
+    staffAuditLogs,
     settings,
     deletedIds: Array.from(deletedSet),
     deletedTimestamps: mergedDeletedTimestamps,
@@ -948,6 +1187,7 @@ export function mergeSharedPlatformState(
 function createInitialSeedState(): ExamStoreState {
   const subjects: Subject[] = [];
   const students: StudentRecord[] = [];
+  const faculty: FacultyMember[] = [];
   const exams: Exam[] = [];
   const questions: Question[] = [];
   const attempts: ExamAttempt[] = [];
@@ -955,6 +1195,7 @@ function createInitialSeedState(): ExamStoreState {
   const retakeRequests: RetakeRequest[] = [];
   const certificates: CertificateRecord[] = [];
   const activities: ActivityLog[] = [];
+  const staffAuditLogs: StaffAuditEntry[] = [];
 
   return {
     isAuthenticated: false,
@@ -966,6 +1207,7 @@ function createInitialSeedState(): ExamStoreState {
     },
     subjects,
     students,
+    faculty,
     exams,
     questions,
     attempts,
@@ -989,6 +1231,7 @@ function createInitialSeedState(): ExamStoreState {
       accentTheme: 'emerald',
     },
     activities,
+    staffAuditLogs,
     settings: {
       institutionName: 'Panimalar Engineering College',
       academicSession: '2025 - 2026 Academic Year',
@@ -1079,6 +1322,7 @@ export function shouldPreserveLocalCollectionsOverEmptyRemote(
   );
   const allLocalIds: string[] = [
     ...(Array.isArray(localState.students) ? localState.students.map((s) => s.id) : []),
+    ...(Array.isArray(localState.faculty) ? localState.faculty.map((f) => f.id) : []),
     ...(Array.isArray(localState.subjects) ? localState.subjects.map((s) => s.id) : []),
     ...(Array.isArray(localState.exams) ? localState.exams.map((e) => e.id) : []),
     ...(Array.isArray(localState.questions) ? localState.questions.map((q) => q.id) : []),
@@ -1109,14 +1353,17 @@ class ExamStore {
   private lastIssuedTs = 0;
   private syncInFlight = false;
   private lastRemoteApiUpdatedAt = -1;
-  // Server-verified Admin & Student Bearer tokens held strictly in memory (never in localStorage or sessionStorage)
+  // Server-verified Admin, Faculty & Student Bearer tokens held strictly in memory (never in localStorage or sessionStorage)
   private adminSessionToken: string | null = null;
+  private facultySessionToken: string | null = null;
   private studentSessionToken: string | null = null;
-  // Set to true when server verifies the persistent HttpOnly Admin or Student session cookie
+  // Set to true when server verifies the persistent HttpOnly session cookie
   private adminCookieAuthenticated = false;
+  private facultyCookieAuthenticated = false;
   private studentCookieAuthenticated = false;
   // Non-secret UI hint indicating a session was active prior to refresh so App avoids welcome flash
   private adminSessionHintOnBoot = false;
+  private facultySessionHintOnBoot = false;
   private studentSessionHintOnBoot = false;
   // Firestore Cloud Backup & Real-Time Restore state (Admin-only via verified Firebase Google Auth)
   private cloudSyncInitialized = false;
@@ -1189,7 +1436,11 @@ class ExamStore {
   }
 
   public hasSessionHint(): boolean {
-    return this.adminSessionHintOnBoot || this.studentSessionHintOnBoot;
+    return (
+      this.adminSessionHintOnBoot ||
+      this.facultySessionHintOnBoot ||
+      this.studentSessionHintOnBoot
+    );
   }
 
   public getAdminAuthHeaders(includeJson = true): Record<string, string> {
@@ -1212,7 +1463,10 @@ class ExamStore {
     if (includeJson) {
       headers['Content-Type'] = 'application/json';
     }
-    const token = this.adminSessionToken || this.studentSessionToken;
+    const token =
+      this.adminSessionToken ||
+      this.facultySessionToken ||
+      this.studentSessionToken;
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
@@ -1223,8 +1477,24 @@ class ExamStore {
     return Boolean(this.adminSessionToken || this.adminCookieAuthenticated);
   }
 
+  private hasActiveFacultyAuth(): boolean {
+    return Boolean(this.facultySessionToken || this.facultyCookieAuthenticated);
+  }
+
   private hasActiveStudentAuth(): boolean {
     return Boolean(this.studentSessionToken || this.studentCookieAuthenticated);
+  }
+
+  private isStaffAuthenticated(): boolean {
+    return (
+      this.state.isAuthenticated &&
+      (this.state.currentUser.role === 'admin' ||
+        this.state.currentUser.role === 'faculty')
+    );
+  }
+
+  private getActiveStaffRole(): 'admin' | 'faculty' {
+    return this.state.currentUser.role === 'faculty' ? 'faculty' : 'admin';
   }
 
   /**
@@ -1288,6 +1558,9 @@ class ExamStore {
       }
       for (const s of this.state.students || []) {
         if (s.updatedAtMs && s.updatedAtMs > maxExisting) maxExisting = s.updatedAtMs;
+      }
+      for (const f of this.state.faculty || []) {
+        if (f.updatedAtMs && f.updatedAtMs > maxExisting) maxExisting = f.updatedAtMs;
       }
       for (const sub of this.state.subjects || []) {
         if (sub.updatedAtMs && sub.updatedAtMs > maxExisting) maxExisting = sub.updatedAtMs;
@@ -1355,6 +1628,8 @@ class ExamStore {
     const remoteAdminTime = Number(remoteState.adminUpdatedAt || 0);
     const isAdminSession =
       this.state.isAuthenticated && this.state.currentUser.role === 'admin';
+    const isFacultySession =
+      this.state.isAuthenticated && this.state.currentUser.role === 'faculty';
     const isStudentSession =
       this.state.isAuthenticated && this.state.currentUser.role === 'student';
 
@@ -1385,11 +1660,40 @@ class ExamStore {
         this.isApplyingRemote = false;
       }
       return;
+    } else if (isFacultySession) {
+      // Faculty session: treat server's dual-scoped (assignedSubjectIds ∩ assignedSections) projection as authoritative
+      baseForMerge = {
+        ...this.state,
+        faculty: [],
+        staffAuditLogs: [],
+        students: remoteState.students ?? [],
+        subjects: remoteState.subjects ?? [],
+        exams: remoteState.exams ?? [],
+        questions: remoteState.questions ?? [],
+        attempts: remoteState.attempts ?? [],
+        violations: remoteState.violations ?? [],
+        retakeRequests: remoteState.retakeRequests ?? [],
+        certificates: remoteState.certificates ?? [],
+        deletedIds: remoteState.deletedIds ?? this.state.deletedIds,
+        deletedTimestamps:
+          remoteState.deletedTimestamps ?? this.state.deletedTimestamps,
+        settings: remoteState.settings ?? this.state.settings,
+        certificateTemplate:
+          remoteState.certificateTemplate ?? this.state.certificateTemplate,
+        publicSummary: remoteState.publicSummary ?? this.state.publicSummary,
+        settingsUpdatedAt:
+          remoteState.settingsUpdatedAt ?? this.state.settingsUpdatedAt,
+        templateUpdatedAt:
+          remoteState.templateUpdatedAt ?? this.state.templateUpdatedAt,
+        adminUpdatedAt: remoteAdminTime || localAdminTime,
+      };
     } else if (isStudentSession) {
       // Student session: treat server's role-scoped projection as authoritative for catalog
       // while preserving newer local in-progress attempts/violations via updatedAtMs merge
       baseForMerge = {
         ...this.state,
+        faculty: [],
+        staffAuditLogs: [],
         students: remoteState.students ?? [],
         subjects: remoteState.subjects ?? [],
         exams: remoteState.exams ?? [],
@@ -1431,9 +1735,11 @@ class ExamStore {
       baseForMerge = {
         ...this.state,
         students: remoteState.students ?? this.state.students,
+        faculty: remoteState.faculty ?? this.state.faculty,
         subjects: remoteState.subjects ?? this.state.subjects,
         exams: remoteState.exams ?? this.state.exams,
         questions: remoteState.questions ?? this.state.questions,
+        staffAuditLogs: remoteState.staffAuditLogs ?? this.state.staffAuditLogs,
         deletedIds: remoteState.deletedIds ?? this.state.deletedIds,
         deletedTimestamps:
           remoteState.deletedTimestamps ?? this.state.deletedTimestamps,
@@ -1579,7 +1885,11 @@ class ExamStore {
         const activeRole = this.state.isAuthenticated
           ? this.state.currentUser.role
           : 'anonymous';
-        if (activeRole === 'admin' || activeRole === 'student') {
+        if (
+          activeRole === 'admin' ||
+          activeRole === 'faculty' ||
+          activeRole === 'student'
+        ) {
           await this.pushStateToRemote(activeRole);
         }
       }
@@ -1591,10 +1901,10 @@ class ExamStore {
   }
 
   private async pushStateToRemote(
-    explicitRole?: 'admin' | 'student'
+    explicitRole?: 'admin' | 'faculty' | 'student'
   ): Promise<void> {
     if (typeof window === 'undefined') return;
-    const role: 'admin' | 'student' | 'anonymous' =
+    const role: 'admin' | 'faculty' | 'student' | 'anonymous' =
       explicitRole ||
       (this.state.isAuthenticated ? this.state.currentUser.role : 'anonymous');
 
@@ -1641,6 +1951,9 @@ class ExamStore {
         }
         // Mirror non-empty Admin state to Cloud Firestore whenever Google Cloud Sync is connected
         this.scheduleCloudFirestoreMirror();
+      } else if (role === 'faculty') {
+        // Faculty Portal is strictly view-only; never push state mutations from a faculty session.
+        return;
       } else {
         if (!this.hasActiveStudentAuth()) {
           return;
@@ -1775,11 +2088,13 @@ class ExamStore {
           sessionUser.section = normalizeSection(sessionUser.section);
         }
 
-        // Both Admin and Student sessions require server verification via HttpOnly cookies
+        // Admin, Faculty, and Student sessions require server verification via HttpOnly cookies
         // in restoreSessionFromServer(); never trust localStorage alone for authentication.
         if (sessionAuth) {
           if (sessionUser.role === 'admin') {
             this.adminSessionHintOnBoot = true;
+          } else if (sessionUser.role === 'faculty') {
+            this.facultySessionHintOnBoot = true;
           } else if (sessionUser.role === 'student') {
             this.studentSessionHintOnBoot = true;
           }
@@ -1821,7 +2136,7 @@ class ExamStore {
     }
   }
 
-  private notify(explicitRole?: 'admin' | 'student') {
+  private notify(explicitRole?: 'admin' | 'faculty' | 'student') {
     if (
       explicitRole === 'admin' ||
       (this.state.isAuthenticated && this.state.currentUser.role === 'admin')
@@ -1861,7 +2176,27 @@ class ExamStore {
     this.state.activities = [entry, ...this.state.activities.slice(0, 19)];
   }
 
+  private recordStaffAudit(action: string, target: string) {
+    if (!this.isStaffAuthenticated()) return;
+    const now = this.nextTimestamp();
+    const actorRole = this.getActiveStaffRole();
+    const entry: StaffAuditEntry = {
+      id: `audit-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      actorId: this.state.currentUser.id || (actorRole === 'admin' ? 'admin-1' : 'faculty'),
+      actorName:
+        this.state.currentUser.name ||
+        (actorRole === 'admin' ? 'Administrator' : 'Subject Faculty'),
+      actorRole,
+      action,
+      target,
+      timestamp: new Date().toISOString(),
+      updatedAtMs: now,
+    };
+    this.state.staffAuditLogs = [entry, ...(this.state.staffAuditLogs || [])].slice(0, 120);
+  }
+
   public deleteActivity(activityId: string) {
+    if (this.state.currentUser.role === 'faculty') return;
     this.markDeleted([activityId]);
     this.state.activities = this.state.activities.filter(
       (a) => a.id !== activityId
@@ -1870,6 +2205,7 @@ class ExamStore {
   }
 
   public clearAllActivities() {
+    if (this.state.currentUser.role === 'faculty') return;
     this.markDeleted(this.state.activities.map((a) => a.id));
     this.state.activities = [];
     this.notify('admin');
@@ -1915,6 +2251,7 @@ class ExamStore {
     if (typeof window === 'undefined') return false;
     if (this.state.isAuthenticated) {
       this.adminSessionHintOnBoot = false;
+      this.facultySessionHintOnBoot = false;
       this.studentSessionHintOnBoot = false;
       return true;
     }
@@ -1938,8 +2275,12 @@ class ExamStore {
         if (!data?.ok || !data?.authenticated) return false;
 
         this.adminCookieAuthenticated = true;
+        this.facultyCookieAuthenticated = false;
         this.studentCookieAuthenticated = false;
+        this.facultySessionToken = null;
+        this.studentSessionToken = null;
         this.adminSessionHintOnBoot = false;
+        this.facultySessionHintOnBoot = false;
         this.studentSessionHintOnBoot = false;
         const user: UserProfile = {
           id: 'admin-1',
@@ -1959,6 +2300,50 @@ class ExamStore {
         this.lastRemoteApiUpdatedAt = -1;
         await this.syncWithRemoteNow(false, false);
         void this.initAdminCloudSync();
+        this.saveToStorage();
+        for (const listener of this.listeners) {
+          try {
+            listener();
+          } catch {
+            // isolate UI listener errors
+          }
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const tryFacultySession = async (): Promise<boolean> => {
+      try {
+        const res = await this.fetchApiWithRetry(
+          '/api/auth/faculty/session',
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'X-Requested-With': 'ExamFlow-Client',
+            },
+            cache: 'no-store',
+          },
+          2
+        );
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => ({}));
+        if (!data?.ok || !data?.authenticated || !data?.user) return false;
+
+        this.facultyCookieAuthenticated = true;
+        this.adminCookieAuthenticated = false;
+        this.studentCookieAuthenticated = false;
+        this.adminSessionToken = null;
+        this.studentSessionToken = null;
+        this.adminSessionHintOnBoot = false;
+        this.facultySessionHintOnBoot = false;
+        this.studentSessionHintOnBoot = false;
+        this.state.currentUser = data.user as UserProfile;
+        this.state.isAuthenticated = true;
+        this.lastRemoteApiUpdatedAt = -1;
+        await this.syncWithRemoteNow(false, false);
         this.saveToStorage();
         for (const listener of this.listeners) {
           try {
@@ -1993,8 +2378,11 @@ class ExamStore {
 
         this.studentCookieAuthenticated = true;
         this.adminCookieAuthenticated = false;
+        this.facultyCookieAuthenticated = false;
         this.adminSessionToken = null;
+        this.facultySessionToken = null;
         this.adminSessionHintOnBoot = false;
+        this.facultySessionHintOnBoot = false;
         this.studentSessionHintOnBoot = false;
         this.state.currentUser = data.user as UserProfile;
         this.state.isAuthenticated = true;
@@ -2014,16 +2402,33 @@ class ExamStore {
       }
     };
 
-    const preferStudent = this.studentSessionHintOnBoot && !this.adminSessionHintOnBoot;
-    const restored = preferStudent
-      ? (await tryStudentSession()) || (await tryAdminSession())
-      : (await tryAdminSession()) || (await tryStudentSession());
+    let restored = false;
+    if (this.facultySessionHintOnBoot && !this.adminSessionHintOnBoot) {
+      restored =
+        (await tryFacultySession()) ||
+        (await tryAdminSession()) ||
+        (await tryStudentSession());
+    } else if (this.studentSessionHintOnBoot && !this.adminSessionHintOnBoot) {
+      restored =
+        (await tryStudentSession()) ||
+        (await tryFacultySession()) ||
+        (await tryAdminSession());
+    } else {
+      restored =
+        (await tryAdminSession()) ||
+        (await tryFacultySession()) ||
+        (await tryStudentSession());
+    }
 
     if (!restored) {
       this.adminCookieAuthenticated = false;
+      this.facultyCookieAuthenticated = false;
       this.studentCookieAuthenticated = false;
       this.adminSessionToken = null;
+      this.facultySessionToken = null;
+      this.studentSessionToken = null;
       this.adminSessionHintOnBoot = false;
+      this.facultySessionHintOnBoot = false;
       this.studentSessionHintOnBoot = false;
       this.state.isAuthenticated = false;
       this.saveToStorage();
@@ -2107,7 +2512,7 @@ class ExamStore {
   public async loginWithRemoteSync(
     identifier: string,
     password: string,
-    role: 'admin' | 'student'
+    role: 'admin' | 'faculty' | 'student'
   ): Promise<{ success: boolean; error?: string; user?: UserProfile }> {
     if (role === 'admin') {
       const cleanId = identifier.trim();
@@ -2159,7 +2564,10 @@ class ExamStore {
 
       this.adminSessionToken = data.token;
       this.adminCookieAuthenticated = true;
+      this.facultyCookieAuthenticated = false;
       this.studentCookieAuthenticated = false;
+      this.facultySessionToken = null;
+      this.studentSessionToken = null;
       const user: UserProfile = {
         id: 'admin-1',
         name: this.state.settings.adminName || 'Administrator',
@@ -2184,6 +2592,85 @@ class ExamStore {
         }
       }
       return { success: true, user };
+    }
+
+    if (role === 'faculty') {
+      const cleanId = identifier.trim();
+      const rawPass = password.trim();
+      if (!cleanId) {
+        return {
+          success: false,
+          error: 'Please enter your Faculty Staff ID or Institutional Email.',
+        };
+      }
+      if (!rawPass) {
+        return {
+          success: false,
+          error: 'Please enter your Faculty password.',
+        };
+      }
+
+      let res: Response;
+      try {
+        res = await this.fetchApiWithRetry(
+          '/api/auth/faculty/login',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'ExamFlow-Client',
+            },
+            body: JSON.stringify({ identifier: cleanId, password: rawPass }),
+          },
+          3
+        );
+      } catch {
+        return {
+          success: false,
+          error: 'Could not reach the authentication server. Please try again in a moment.',
+        };
+      }
+
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        return {
+          success: false,
+          error: 'The authentication server is starting up. Please click Login again in a moment.',
+        };
+      }
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data?.user) {
+        return {
+          success: false,
+          error:
+            data?.error ||
+            'Invalid Faculty Staff ID, email, or password. Please contact your Department Super Admin.',
+        };
+      }
+
+      this.facultySessionToken = typeof data.token === 'string' ? data.token : null;
+      this.facultyCookieAuthenticated = true;
+      this.adminCookieAuthenticated = false;
+      this.studentCookieAuthenticated = false;
+      this.adminSessionToken = null;
+      this.studentSessionToken = null;
+      this.state.currentUser = data.user as UserProfile;
+      this.state.isAuthenticated = true;
+      this.lastRemoteApiUpdatedAt = -1;
+      try {
+        await this.syncWithRemoteNow(false, false);
+      } catch {
+        // non-fatal
+      }
+      this.saveToStorage();
+      for (const listener of this.listeners) {
+        try {
+          listener();
+        } catch {
+          // isolate UI listener errors
+        }
+      }
+      return { success: true, user: data.user as UserProfile };
     }
 
     // Student login: strictly verified on the server with scrypt password hashing + HttpOnly cookie
@@ -2243,7 +2730,9 @@ class ExamStore {
     this.studentSessionToken = typeof data.token === 'string' ? data.token : null;
     this.studentCookieAuthenticated = true;
     this.adminCookieAuthenticated = false;
+    this.facultyCookieAuthenticated = false;
     this.adminSessionToken = null;
+    this.facultySessionToken = null;
     this.state.currentUser = data.user as UserProfile;
     this.state.isAuthenticated = true;
     this.lastRemoteApiUpdatedAt = -1;
@@ -2266,7 +2755,7 @@ class ExamStore {
   public login(
     _identifier: string,
     _password: string,
-    _role: 'admin' | 'student'
+    _role: 'admin' | 'faculty' | 'student'
   ): { success: boolean; error?: string; user?: UserProfile } {
     return {
       success: false,
@@ -2485,20 +2974,28 @@ class ExamStore {
 
   public logout() {
     const tokenToRevoke = this.adminSessionToken;
+    const facultyTokenToRevoke = this.facultySessionToken;
     const wasAdmin =
       this.adminCookieAuthenticated ||
       Boolean(tokenToRevoke) ||
       this.state.currentUser.role === 'admin';
+    const wasFaculty =
+      this.facultyCookieAuthenticated ||
+      Boolean(facultyTokenToRevoke) ||
+      this.state.currentUser.role === 'faculty';
     const wasStudent =
       this.studentCookieAuthenticated ||
       this.state.currentUser.role === 'student';
 
     const studentTokenToRevoke = this.studentSessionToken;
     this.adminSessionToken = null;
+    this.facultySessionToken = null;
     this.studentSessionToken = null;
     this.adminCookieAuthenticated = false;
+    this.facultyCookieAuthenticated = false;
     this.studentCookieAuthenticated = false;
     this.adminSessionHintOnBoot = false;
+    this.facultySessionHintOnBoot = false;
     this.studentSessionHintOnBoot = false;
     this.lastRemoteApiUpdatedAt = -1;
     this.teardownAdminCloudSync();
@@ -2512,6 +3009,19 @@ class ExamStore {
           headers.Authorization = `Bearer ${tokenToRevoke}`;
         }
         void fetch('/api/auth/admin/logout', {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+        }).catch(() => {});
+      }
+      if (wasFaculty) {
+        const headers: Record<string, string> = {
+          'X-Requested-With': 'ExamFlow-Client',
+        };
+        if (facultyTokenToRevoke) {
+          headers.Authorization = `Bearer ${facultyTokenToRevoke}`;
+        }
+        void fetch('/api/auth/faculty/logout', {
           method: 'POST',
           credentials: 'include',
           headers,
@@ -2935,11 +3445,323 @@ class ExamStore {
   }
 
   // =========================================================
+  // FACULTY MANAGEMENT (SUPER ADMIN ONLY)
+  // =========================================================
+  public addFaculty(
+    data: {
+      staffId: string;
+      name: string;
+      email: string;
+      department?: string;
+      designation?: string;
+      assignedSubjectIds: string[];
+      assignedSections: string[];
+      password?: string;
+      status?: 'Active' | 'Inactive';
+    },
+    silent = false
+  ): FacultyMember {
+    const cleanStaffId = data.staffId.trim().toUpperCase();
+    const deterministicId = makeDeterministicFacultyDocId(cleanStaffId);
+    const now = this.nextTimestamp();
+    this.unmarkDeleted([
+      deterministicId,
+      `facid:${cleanStaffId.toLowerCase()}`,
+    ]);
+
+    const existingIdx = (this.state.faculty || []).findIndex(
+      (f) =>
+        f.staffId.trim().toUpperCase() === cleanStaffId ||
+        f.id === deterministicId
+    );
+    const existing = existingIdx >= 0 ? this.state.faculty[existingIdx] : undefined;
+
+    const cleanSubjectIds = Array.from(
+      new Set((data.assignedSubjectIds || []).filter(Boolean))
+    );
+    const cleanSections = normalizeAndDedupeSections(data.assignedSections || []);
+    const cleanPassword = data.password?.trim();
+
+    const record: FacultyMember = {
+      id: existing ? existing.id : deterministicId,
+      staffId: cleanStaffId,
+      name: data.name.trim() || `Faculty ${cleanStaffId}`,
+      email:
+        data.email.trim().toLowerCase() ||
+        `${cleanStaffId.toLowerCase().replace(/[^a-z0-9]/g, '')}@panimalar.ac.in`,
+      department: data.department?.trim() || 'AI & Data Science',
+      designation: data.designation?.trim() || 'Assistant Professor',
+      role: 'faculty',
+      assignedSubjectIds: cleanSubjectIds,
+      assignedSections: cleanSections,
+      status: data.status === 'Inactive' ? 'Inactive' : 'Active',
+      ...(cleanPassword ? { password: cleanPassword, hasPassword: true } : {}),
+      sessionVersion: existing?.sessionVersion || 1,
+      createdAt: existing?.createdAt || new Date().toISOString().split('T')[0],
+      updatedAtMs: now,
+    };
+
+    if (existingIdx >= 0) {
+      this.state.faculty = (this.state.faculty || []).map((f, idx) =>
+        idx === existingIdx ? record : f
+      );
+    } else {
+      this.state.faculty = [record, ...(this.state.faculty || [])];
+    }
+
+    if (!silent) {
+      this.logActivity(
+        'student',
+        `Faculty account saved: ${record.name} (${record.staffId})`
+      );
+      this.recordStaffAudit(
+        existing ? 'Updated faculty account' : 'Created faculty account',
+        `${record.name} (${record.staffId})`
+      );
+      this.notify('admin');
+    }
+    return record;
+  }
+
+  public updateFaculty(
+    id: string,
+    updates: Partial<
+      Pick<
+        FacultyMember,
+        | 'staffId'
+        | 'name'
+        | 'email'
+        | 'department'
+        | 'designation'
+        | 'assignedSubjectIds'
+        | 'assignedSections'
+        | 'password'
+        | 'status'
+      >
+    >
+  ): FacultyMember | undefined {
+    let updatedRecord: FacultyMember | undefined;
+    let previousStaffId: string | undefined;
+    const now = this.nextTimestamp();
+
+    this.state.faculty = (this.state.faculty || []).map((f) => {
+      if (f.id !== id) return f;
+      previousStaffId = f.staffId;
+      const nextStaffId = updates.staffId
+        ? updates.staffId.trim().toUpperCase()
+        : f.staffId;
+      const nextPassword =
+        updates.password !== undefined && updates.password.trim() !== ''
+          ? updates.password.trim()
+          : undefined;
+      const nextStatus = updates.status || f.status;
+      const shouldBumpVersion =
+        Boolean(nextPassword) ||
+        (nextStatus === 'Inactive' && f.status !== 'Inactive');
+
+      updatedRecord = {
+        ...f,
+        staffId: nextStaffId,
+        name: updates.name ? updates.name.trim() : f.name,
+        email: updates.email ? updates.email.trim().toLowerCase() : f.email,
+        department: updates.department ? updates.department.trim() : f.department,
+        designation: updates.designation ? updates.designation.trim() : f.designation,
+        assignedSubjectIds:
+          updates.assignedSubjectIds !== undefined
+            ? Array.from(new Set(updates.assignedSubjectIds.filter(Boolean)))
+            : f.assignedSubjectIds,
+        assignedSections:
+          updates.assignedSections !== undefined
+            ? normalizeAndDedupeSections(updates.assignedSections)
+            : f.assignedSections,
+        ...(nextPassword ? { password: nextPassword, hasPassword: true } : {}),
+        status: nextStatus,
+        sessionVersion: shouldBumpVersion
+          ? Number(f.sessionVersion || 1) + 1
+          : f.sessionVersion || 1,
+        updatedAtMs: now,
+      };
+      return updatedRecord;
+    });
+
+    if (updatedRecord) {
+      if (
+        previousStaffId &&
+        previousStaffId.trim().toLowerCase() !== updatedRecord.staffId.toLowerCase()
+      ) {
+        this.markDeleted([`facid:${previousStaffId.trim().toLowerCase()}`]);
+      }
+      this.unmarkDeleted([
+        updatedRecord.id,
+        `facid:${updatedRecord.staffId.toLowerCase()}`,
+      ]);
+      this.recordStaffAudit(
+        'Updated faculty assignment',
+        `${updatedRecord.name} (${updatedRecord.staffId})`
+      );
+      this.notify('admin');
+    }
+    return updatedRecord;
+  }
+
+  public resetFacultyPassword(id: string, newPassword: string): boolean {
+    const clean = newPassword.trim();
+    if (clean.length < 4) return false;
+    const res = this.updateFaculty(id, { password: clean });
+    if (res) {
+      this.logActivity('student', `Password reset for faculty ${res.name} (${res.staffId})`);
+      this.recordStaffAudit('Reset faculty password', `${res.name} (${res.staffId})`);
+      return true;
+    }
+    return false;
+  }
+
+  public toggleFacultyStatus(id: string): FacultyMember | undefined {
+    const target = (this.state.faculty || []).find((f) => f.id === id);
+    if (!target) return undefined;
+    const nextStatus = target.status === 'Active' ? 'Inactive' : 'Active';
+    const updated = this.updateFaculty(id, { status: nextStatus });
+    if (updated) {
+      this.logActivity(
+        'student',
+        `${nextStatus === 'Active' ? 'Activated' : 'Deactivated'} faculty ${updated.name} (${updated.staffId})`
+      );
+    }
+    return updated;
+  }
+
+  public deleteFaculty(id: string) {
+    const target = (this.state.faculty || []).find((f) => f.id === id);
+    const toDelete = [id];
+    if (target?.staffId) {
+      toDelete.push(`facid:${target.staffId.trim().toLowerCase()}`);
+    }
+    this.markDeleted(toDelete);
+    this.state.faculty = (this.state.faculty || []).filter((f) => f.id !== id);
+    if (target) {
+      this.logActivity(
+        'student',
+        `Deleted faculty account: ${target.name} (${target.staffId})`
+      );
+      this.recordStaffAudit(
+        'Deleted faculty account',
+        `${target.name} (${target.staffId})`
+      );
+    }
+    this.notify('admin');
+  }
+
+  public bulkImportFaculty(
+    rows: Array<{
+      staffId: string;
+      name: string;
+      email: string;
+      password?: string;
+      department?: string;
+      designation?: string;
+      assignedSubjectIds: string[];
+      assignedSections: string[];
+    }>,
+    options?: { updateExisting?: boolean }
+  ): { added: number; updated: number; skipped: number } {
+    let added = 0;
+    let updated = 0;
+    let skipped = 0;
+    const updateExisting = Boolean(options?.updateExisting);
+
+    for (const r of rows) {
+      const cleanStaffId = String(r.staffId || '').trim().toUpperCase();
+      if (!cleanStaffId) continue;
+      const existing = (this.state.faculty || []).find(
+        (f) =>
+          f.staffId.trim().toUpperCase() === cleanStaffId ||
+          (r.email && f.email.trim().toLowerCase() === r.email.trim().toLowerCase())
+      );
+
+      if (existing) {
+        if (!updateExisting) {
+          skipped++;
+          continue;
+        }
+        const now = this.nextTimestamp();
+        const nextPassword = r.password?.trim();
+        this.state.faculty = (this.state.faculty || []).map((f) =>
+          f.id === existing.id
+            ? {
+                ...f,
+                name: r.name.trim() || f.name,
+                email: r.email.trim().toLowerCase() || f.email,
+                department: r.department?.trim() || f.department,
+                designation: r.designation?.trim() || f.designation,
+                assignedSubjectIds:
+                  r.assignedSubjectIds.length > 0
+                    ? Array.from(new Set(r.assignedSubjectIds))
+                    : f.assignedSubjectIds,
+                assignedSections:
+                  r.assignedSections.length > 0
+                    ? normalizeAndDedupeSections(r.assignedSections)
+                    : f.assignedSections,
+                ...(nextPassword
+                  ? {
+                      password: nextPassword,
+                      hasPassword: true,
+                      sessionVersion: Number(f.sessionVersion || 1) + 1,
+                    }
+                  : {}),
+                updatedAtMs: now,
+              }
+            : f
+        );
+        updated++;
+      } else {
+        this.addFaculty(
+          {
+            staffId: cleanStaffId,
+            name: r.name.trim() || `Faculty ${cleanStaffId}`,
+            email: r.email.trim(),
+            password: r.password?.trim() || cleanStaffId,
+            department: r.department?.trim() || 'AI & Data Science',
+            designation: r.designation?.trim() || 'Assistant Professor',
+            assignedSubjectIds: r.assignedSubjectIds,
+            assignedSections: r.assignedSections,
+          },
+          true
+        );
+        added++;
+      }
+    }
+
+    if (added > 0 || updated > 0) {
+      this.logActivity(
+        'student',
+        `Bulk faculty import completed: ${added} added, ${updated} updated, ${skipped} skipped`
+      );
+      this.recordStaffAudit(
+        'Bulk imported faculty accounts',
+        `${added} added, ${updated} updated`
+      );
+      this.notify('admin');
+    }
+    return { added, updated, skipped };
+  }
+
+  // =========================================================
   // EXAMINATION MANAGEMENT & TIMED AUTO-PUBLISH
   // =========================================================
   public addExam(data: Omit<Exam, 'id'>): Exam {
     const now = this.nextTimestamp();
+    if (this.state.currentUser.role === 'faculty') {
+      return {
+        ...data,
+        id: `readonly-exam-${now}`,
+        assignedCohorts: normalizeAndDedupeSections(data.assignedCohorts),
+        assignedStudentIds: data.assignedStudentIds || [],
+        updatedAtMs: now,
+      };
+    }
+
     const normalizedCohorts = normalizeAndDedupeSections(data.assignedCohorts);
+
     const sectionStudentIds = this.state.students
       .filter((s) => normalizedCohorts.includes(s.section))
       .map((s) => s.id);
@@ -2952,16 +3774,20 @@ class ExamStore {
       id: `exam-${now}`,
       assignedCohorts: normalizedCohorts,
       assignedStudentIds: mergedStudentIds,
+      createdById: this.state.currentUser.id,
+      createdByName: this.state.currentUser.name || 'Administrator',
       updatedAtMs: now,
     };
     this.unmarkDeleted([newExam.id]);
     this.state.exams = [newExam, ...this.state.exams];
     this.logActivity('exam', `Examination created: ${newExam.title} (${newExam.durationMinutes} mins)`);
-    this.notify();
+    this.recordStaffAudit('Created examination', `${newExam.title} (${newExam.subjectName})`);
+    this.notify('admin');
     return newExam;
   }
 
   public updateExam(id: string, updates: Partial<Exam>) {
+    if (this.state.currentUser.role === 'faculty') return;
     const now = this.nextTimestamp();
     let updatedTitle: string | undefined;
     let updatedSubjectName: string | undefined;
@@ -3045,6 +3871,7 @@ class ExamStore {
   }
 
   public deleteExam(id: string) {
+    if (this.state.currentUser.role === 'faculty') return;
     const linkedQIds = this.state.questions
       .filter((q) => q.examId === id)
       .map((q) => q.id);
@@ -3055,6 +3882,7 @@ class ExamStore {
   }
 
   public assignStudentsToExam(examId: string, studentIds: string[], cohorts: string[]) {
+    if (this.state.currentUser.role === 'faculty') return;
     const now = this.nextTimestamp();
     const normalizedCohorts = normalizeAndDedupeSections(cohorts);
     const dedupedStudents = Array.from(new Set(studentIds));
@@ -3101,9 +3929,18 @@ class ExamStore {
   // =========================================================
   public addQuestion(data: Omit<Question, 'id'>): Question {
     const now = this.nextTimestamp();
+    if (this.state.currentUser.role === 'faculty') {
+      return {
+        ...data,
+        id: `readonly-q-${now}`,
+        updatedAtMs: now,
+      };
+    }
     const q: Question = {
       ...data,
       id: `q-${now}-${Math.random().toString(36).slice(2, 5)}`,
+      createdById: this.state.currentUser.id,
+      createdByName: this.state.currentUser.name || 'Administrator',
       updatedAtMs: now,
     };
     this.unmarkDeleted([q.id]);
@@ -3111,7 +3948,8 @@ class ExamStore {
     // Recalculate exam totalMarks based on questions if linked
     this.recalculateExamTotalMarks(q.examId);
     this.logActivity('question', `New ${q.type.toUpperCase()} question added (${q.marks} pts)`);
-    this.notify();
+    this.recordStaffAudit('Added question', `${q.type.toUpperCase()} (${q.marks} pts)`);
+    this.notify('admin');
     return q;
   }
 
@@ -3120,6 +3958,7 @@ class ExamStore {
     items: Array<Omit<Question, 'id' | 'examId' | 'subjectId'>>,
     publishExam = false
   ): Question[] {
+    if (this.state.currentUser.role === 'faculty') return [];
     const targetExam = this.state.exams.find((e) => e.id === examId);
     if (!targetExam || items.length === 0) return [];
 
@@ -3129,6 +3968,8 @@ class ExamStore {
       id: `q-${now}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
       examId: targetExam.id,
       subjectId: targetExam.subjectId,
+      createdById: this.state.currentUser.id,
+      createdByName: this.state.currentUser.name || 'Administrator',
       updatedAtMs: now + idx,
     }));
 
@@ -3162,6 +4003,7 @@ class ExamStore {
   }
 
   public updateQuestion(id: string, updates: Partial<Question>) {
+    if (this.state.currentUser.role === 'faculty') return;
     let targetExamId = '';
     const now = this.nextTimestamp();
     this.state.questions = this.state.questions.map((q) => {
@@ -3178,6 +4020,7 @@ class ExamStore {
   }
 
   public deleteQuestion(id: string) {
+    if (this.state.currentUser.role === 'faculty') return;
     const target = this.state.questions.find((q) => q.id === id);
     this.markDeleted([id]);
     this.state.questions = this.state.questions.filter((q) => q.id !== id);
@@ -3474,7 +4317,13 @@ class ExamStore {
     adminNote?: string
   ): { ok: boolean; request?: RetakeRequest; error?: string } {
     if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
-      return { ok: false, error: 'Administrator authentication is required.' };
+      return {
+        ok: false,
+        error:
+          this.state.currentUser.role === 'faculty'
+            ? 'Faculty Portal is view-only. Only Administrators can approve retake requests.'
+            : 'Administrator authentication is required.',
+      };
     }
     const existing = (this.state.retakeRequests || []).find((r) => r.id === requestId);
     if (!existing) {
@@ -3486,12 +4335,14 @@ class ExamStore {
 
     const now = this.nextTimestamp();
     const cleanNote = (adminNote || '').trim().slice(0, 400);
+    const actorName = this.state.currentUser.name || 'Administrator';
     const updated: RetakeRequest = {
       ...existing,
       status: 'approved',
       adminNote: cleanNote || existing.adminNote,
       reviewedAt: new Date().toISOString(),
-      reviewedBy: this.state.currentUser.name || 'Administrator',
+      reviewedBy: actorName,
+      reviewedById: this.state.currentUser.id,
       updatedAtMs: now,
     };
 
@@ -3503,6 +4354,10 @@ class ExamStore {
       'exam',
       `Approved exam retake for ${updated.studentName} (${updated.studentRegId}) — ${updated.examTitle}`
     );
+    this.recordStaffAudit(
+      'Approved exam retake',
+      `${updated.studentName} (${updated.studentRegId}) · ${updated.examTitle}`
+    );
     this.notify('admin');
     return { ok: true, request: updated };
   }
@@ -3512,7 +4367,13 @@ class ExamStore {
     adminNote?: string
   ): { ok: boolean; request?: RetakeRequest; error?: string } {
     if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
-      return { ok: false, error: 'Administrator authentication is required.' };
+      return {
+        ok: false,
+        error:
+          this.state.currentUser.role === 'faculty'
+            ? 'Faculty Portal is view-only. Only Administrators can decline retake requests.'
+            : 'Administrator authentication is required.',
+      };
     }
     const existing = (this.state.retakeRequests || []).find((r) => r.id === requestId);
     if (!existing) {
@@ -3524,12 +4385,14 @@ class ExamStore {
 
     const now = this.nextTimestamp();
     const cleanNote = (adminNote || '').trim().slice(0, 400);
+    const actorName = this.state.currentUser.name || 'Administrator';
     const updated: RetakeRequest = {
       ...existing,
       status: 'rejected',
       adminNote: cleanNote || 'Retake request declined by Administrator.',
       reviewedAt: new Date().toISOString(),
-      reviewedBy: this.state.currentUser.name || 'Administrator',
+      reviewedBy: actorName,
+      reviewedById: this.state.currentUser.id,
       updatedAtMs: now,
     };
 
@@ -3541,6 +4404,10 @@ class ExamStore {
       'exam',
       `Declined exam retake for ${updated.studentName} (${updated.studentRegId}) — ${updated.examTitle}`
     );
+    this.recordStaffAudit(
+      'Declined exam retake',
+      `${updated.studentName} (${updated.studentRegId}) · ${updated.examTitle}`
+    );
     this.notify('admin');
     return { ok: true, request: updated };
   }
@@ -3550,7 +4417,13 @@ class ExamStore {
     adminNote?: string
   ): { ok: boolean; request?: RetakeRequest; error?: string } {
     if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
-      return { ok: false, error: 'Administrator authentication is required.' };
+      return {
+        ok: false,
+        error:
+          this.state.currentUser.role === 'faculty'
+            ? 'Faculty Portal is view-only. Only Administrators can revoke retake approvals.'
+            : 'Administrator authentication is required.',
+      };
     }
     const existing = (this.state.retakeRequests || []).find((r) => r.id === requestId);
     if (!existing) {
@@ -3562,12 +4435,14 @@ class ExamStore {
 
     const now = this.nextTimestamp();
     const cleanNote = (adminNote || '').trim().slice(0, 400);
+    const actorName = this.state.currentUser.name || 'Administrator';
     const updated: RetakeRequest = {
       ...existing,
       status: 'revoked',
       adminNote: cleanNote || 'Retake approval revoked by Administrator.',
       reviewedAt: new Date().toISOString(),
-      reviewedBy: this.state.currentUser.name || 'Administrator',
+      reviewedBy: actorName,
+      reviewedById: this.state.currentUser.id,
       updatedAtMs: now,
     };
 
@@ -3579,6 +4454,10 @@ class ExamStore {
       'exam',
       `Revoked unused retake approval for ${updated.studentName} (${updated.studentRegId}) — ${updated.examTitle}`
     );
+    this.recordStaffAudit(
+      'Revoked retake approval',
+      `${updated.studentName} (${updated.studentRegId}) · ${updated.examTitle}`
+    );
     this.notify('admin');
     return { ok: true, request: updated };
   }
@@ -3589,7 +4468,13 @@ class ExamStore {
     adminNote?: string
   ): { ok: boolean; request?: RetakeRequest; error?: string } {
     if (!this.state.isAuthenticated || this.state.currentUser.role !== 'admin') {
-      return { ok: false, error: 'Administrator authentication is required.' };
+      return {
+        ok: false,
+        error:
+          this.state.currentUser.role === 'faculty'
+            ? 'Faculty Portal is view-only. Only Administrators can unlock retakes.'
+            : 'Administrator authentication is required.',
+      };
     }
     const student = this.state.students.find((s) => s.id === studentId);
     const exam = this.state.exams.find((e) => e.id === examId);
@@ -3622,11 +4507,14 @@ class ExamStore {
       };
     }
 
+    const staffRole = this.getActiveStaffRole();
+    const actorLabel = staffRole === 'faculty' ? 'Subject Faculty' : 'Administrator';
+
     // If the student already submitted a pending request, promote it directly to approved
     if (summary.pendingRequest) {
       return this.approveRetakeRequest(
         summary.pendingRequest.id,
-        adminNote || 'Approved directly by Administrator.'
+        adminNote || `Approved directly by ${actorLabel}.`
       );
     }
 
@@ -3636,6 +4524,7 @@ class ExamStore {
       Boolean(prev.terminatedByProctoring) || prev.violationCount >= maxViolations;
     const cleanNote = (adminNote || '').trim().slice(0, 400);
     const now = this.nextTimestamp();
+    const actorName = this.state.currentUser.name || actorLabel;
 
     const directGrant: RetakeRequest = {
       id: `retake-direct-${now}-${Math.random().toString(36).slice(2, 6)}`,
@@ -3652,12 +4541,13 @@ class ExamStore {
       previousScorePercentage: prev.percentage,
       previousViolationCount: prev.violationCount,
       source: 'admin-direct',
-      reason: cleanNote || 'Directly unlocked by Administrator.',
+      reason: cleanNote || `Directly unlocked by ${actorLabel}.`,
       status: 'approved',
-      adminNote: cleanNote || 'Directly unlocked by Administrator.',
+      adminNote: cleanNote || `Directly unlocked by ${actorLabel}.`,
       requestedAt: new Date().toISOString(),
       reviewedAt: new Date().toISOString(),
-      reviewedBy: this.state.currentUser.name || 'Administrator',
+      reviewedBy: actorName,
+      reviewedById: this.state.currentUser.id,
       updatedAtMs: now,
     };
 
@@ -3667,7 +4557,11 @@ class ExamStore {
       'exam',
       `Directly unlocked exam retake for ${student.name} (${student.studentId}) — ${exam.title}`
     );
-    this.notify('admin');
+    this.recordStaffAudit(
+      'Directly unlocked retake',
+      `${student.name} (${student.studentId}) · ${exam.title}`
+    );
+    this.notify(staffRole);
     return { ok: true, request: directGrant };
   }
 
@@ -4073,6 +4967,7 @@ class ExamStore {
     awardedMarks: number,
     instructorFeedback?: string
   ) {
+    if (this.state.currentUser.role === 'faculty') return;
     const att = this.state.attempts.find((a) => a.id === attemptId);
     if (!att) return;
 
@@ -4123,6 +5018,8 @@ class ExamStore {
         percentage,
         passed,
         status: a.status === 'published' ? 'published' : 'evaluated',
+        evaluatedById: this.state.currentUser.id,
+        evaluatedByName: this.state.currentUser.name || 'Administrator',
         updatedAtMs: now,
       };
       return updatedAttempt;
@@ -4131,11 +5028,18 @@ class ExamStore {
     if (updatedAttempt && updatedAttempt.passed) {
       this.ensureCertificateIssued(updatedAttempt, true);
     }
+    if (updatedAttempt) {
+      this.recordStaffAudit(
+        'Graded student submission',
+        `${updatedAttempt.studentName} · ${updatedAttempt.examTitle} (${updatedAttempt.totalScore}/${updatedAttempt.maxScore})`
+      );
+    }
 
-    this.notify();
+    this.notify('admin');
   }
 
   public publishAttemptResult(attemptId: string, overallFeedback?: string) {
+    if (this.state.currentUser.role === 'faculty') return;
     let targetAttempt: ExamAttempt | undefined;
     const now = this.nextTimestamp();
     this.state.attempts = this.state.attempts.map((a) => {
@@ -4145,6 +5049,8 @@ class ExamStore {
         status: 'published',
         publishedAt: new Date().toISOString(),
         overallFeedback: overallFeedback ?? a.overallFeedback,
+        evaluatedById: a.evaluatedById || this.state.currentUser.id,
+        evaluatedByName: a.evaluatedByName || this.state.currentUser.name || 'Administrator',
         updatedAtMs: now,
       };
       return targetAttempt;
@@ -4158,11 +5064,16 @@ class ExamStore {
         'result',
         `Result published for ${targetAttempt.studentName} – ${targetAttempt.examTitle}`
       );
+      this.recordStaffAudit(
+        'Published student result',
+        `${targetAttempt.studentName} · ${targetAttempt.examTitle}`
+      );
     }
-    this.notify();
+    this.notify('admin');
   }
 
   public publishAllExamResults(examId: string) {
+    if (this.state.currentUser.role === 'faculty') return;
     const now = this.nextTimestamp();
     this.publishExamResultsInternal(examId);
     this.state.exams = this.state.exams.map((e) =>
@@ -4173,7 +5084,11 @@ class ExamStore {
       'result',
       `Results published for all candidates in ${exam?.title || 'Examination'}`
     );
-    this.notify();
+    this.recordStaffAudit(
+      'Published exam results',
+      exam?.title || examId
+    );
+    this.notify('admin');
   }
 
   private publishExamResultsInternal(examId: string) {
@@ -4184,6 +5099,8 @@ class ExamStore {
           ...a,
           status: 'published',
           publishedAt: new Date().toISOString(),
+          evaluatedById: a.evaluatedById || this.state.currentUser.id,
+          evaluatedByName: a.evaluatedByName || this.state.currentUser.name || 'Administrator',
           updatedAtMs: now,
         };
         if (updated.passed) {
@@ -4425,16 +5342,20 @@ class ExamStore {
   }
 
   public deleteViolation(violationId: string) {
+    if (this.state.currentUser.role === 'faculty') return;
     this.markDeleted([violationId]);
     this.state.violations = this.state.violations.filter(
       (v) => v.id !== violationId
     );
+    this.recordStaffAudit('Dismissed proctoring alert', violationId);
     this.notify('admin');
   }
 
   public clearAllViolations() {
+    if (this.state.currentUser.role === 'faculty') return;
     this.markDeleted(this.state.violations.map((v) => v.id));
     this.state.violations = [];
+    this.recordStaffAudit('Cleared proctoring alerts', 'Scoped alerts');
     this.notify('admin');
   }
 

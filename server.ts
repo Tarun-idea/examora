@@ -317,12 +317,68 @@ function sanitizeStudentRecord(raw: any): any {
   };
 }
 
+function sanitizeFacultyRecord(f: any): any {
+  if (!f || typeof f !== 'object') return f;
+  const cleanStaffId = sanitizeText(String(f.staffId || ''), 64).toUpperCase();
+  const cleanId =
+    sanitizeText(String(f.id || ''), 120) ||
+    `fac-${cleanStaffId.toLowerCase().replace(/[^a-z0-9_-]/g, '') || Date.now()}`;
+  const rawPlain = typeof f.password === 'string' ? f.password.trim() : '';
+  const rawHash = typeof f.passwordHash === 'string' ? f.passwordHash.trim() : '';
+  let passwordHash = '';
+  if (rawPlain) {
+    passwordHash = hashStudentPassword(rawPlain);
+  } else if (rawHash) {
+    passwordHash = hashStudentPassword(rawHash);
+  } else if (cleanStaffId) {
+    passwordHash = hashStudentPassword(cleanStaffId);
+  }
+
+  const assignedSubjectIds = Array.isArray(f.assignedSubjectIds)
+    ? Array.from(
+        new Set(
+          f.assignedSubjectIds
+            .map((id: any) => sanitizeText(String(id || ''), 120))
+            .filter(Boolean)
+        )
+      )
+    : [];
+  const assignedSections = normalizeAndDedupeServerSections(
+    Array.isArray(f.assignedSections) ? f.assignedSections : []
+  );
+
+  return {
+    id: cleanId,
+    staffId: cleanStaffId,
+    name: sanitizeText(String(f.name || ''), 160) || `Faculty ${cleanStaffId}`,
+    email: sanitizeText(String(f.email || ''), 160).toLowerCase(),
+    department: sanitizeText(String(f.department || 'AI & Data Science'), 160),
+    designation: sanitizeText(String(f.designation || 'Assistant Professor'), 120),
+    role: 'faculty' as const,
+    assignedSubjectIds,
+    assignedSections,
+    status: f.status === 'Inactive' ? 'Inactive' : 'Active',
+    sessionVersion: Math.max(1, Number(f.sessionVersion || 1)),
+    createdAt: sanitizeText(
+      String(f.createdAt || new Date().toISOString().split('T')[0]),
+      40
+    ),
+    updatedAtMs: Number(f.updatedAtMs || Date.now()),
+    passwordHash,
+  };
+}
+
 function sanitizeServerStateCollections(stateObj: Record<string, any>): Record<string, any> {
   if (!stateObj || typeof stateObj !== 'object') return stateObj;
   if (Array.isArray(stateObj.students)) {
     stateObj.students = sortServerStudentsBySectionAndName(
       stateObj.students.map((s: any) => sanitizeStudentRecord(s))
     );
+  }
+  if (Array.isArray(stateObj.faculty)) {
+    stateObj.faculty = stateObj.faculty
+      .filter((f: any) => f && typeof f === 'object' && (f.staffId || f.id))
+      .map((f: any) => sanitizeFacultyRecord(f));
   }
   if (Array.isArray(stateObj.subjects)) {
     stateObj.subjects = stateObj.subjects.map((sub: any) => {
@@ -458,17 +514,32 @@ function sanitizeServerStateCollections(stateObj: Record<string, any>): Record<s
 let needsFirestoreHashSync = false;
 
 function hasPlaintextStudentPasswords(stateObj?: Record<string, any>): boolean {
-  if (!stateObj || !Array.isArray(stateObj.students)) return false;
-  return stateObj.students.some(
-    (s: any) =>
-      s &&
-      typeof s === 'object' &&
-      ((typeof s.password === 'string' && s.password.trim().length > 0) ||
-        (typeof s.passwordHash === 'string' &&
-          s.passwordHash.trim().length > 0 &&
-          !isHashedStudentPassword(s.passwordHash)) ||
-        (!s.password && !s.passwordHash))
-  );
+  if (!stateObj) return false;
+  const studentHasPlain =
+    Array.isArray(stateObj.students) &&
+    stateObj.students.some(
+      (s: any) =>
+        s &&
+        typeof s === 'object' &&
+        ((typeof s.password === 'string' && s.password.trim().length > 0) ||
+          (typeof s.passwordHash === 'string' &&
+            s.passwordHash.trim().length > 0 &&
+            !isHashedStudentPassword(s.passwordHash)) ||
+          (!s.password && !s.passwordHash))
+    );
+  const facultyHasPlain =
+    Array.isArray(stateObj.faculty) &&
+    stateObj.faculty.some(
+      (f: any) =>
+        f &&
+        typeof f === 'object' &&
+        ((typeof f.password === 'string' && f.password.trim().length > 0) ||
+          (typeof f.passwordHash === 'string' &&
+            f.passwordHash.trim().length > 0 &&
+            !isHashedStudentPassword(f.passwordHash)) ||
+          (!f.password && !f.passwordHash))
+    );
+  return studentHasPlain || facultyHasPlain;
 }
 
 function loadServerState(): SharedSyncPayload {
@@ -842,11 +913,13 @@ function mergeServerStates(
 
   if (!canMutateAdminData) {
     unmarkIfNewer(current.students, true);
+    unmarkIfNewer(current.faculty);
     unmarkIfNewer(current.subjects);
     unmarkIfNewer(current.exams);
     unmarkIfNewer(current.questions);
   } else {
     unmarkIfNewer(incoming.students, true);
+    unmarkIfNewer(incoming.faculty);
     unmarkIfNewer(incoming.subjects);
     unmarkIfNewer(incoming.exams);
     unmarkIfNewer(incoming.questions);
@@ -855,6 +928,63 @@ function mergeServerStates(
   const students = canMutateAdminData
     ? mergeArrayById(current.students, incoming.students, deletedSet, true, false, true)
     : mergeArrayById(current.students, [], deletedSet, true, false);
+
+  const mergeFacultyList = (): any[] => {
+    const baseList = Array.isArray(current.faculty) ? current.faculty : [];
+    const incomingList =
+      canMutateAdminData && Array.isArray(incoming.faculty) ? incoming.faculty : [];
+    const byId = new Map<string, any>();
+    for (const f of baseList) {
+      if (!f || typeof f !== 'object') continue;
+      const fid = String(f.id || '');
+      const fsid = String(f.staffId || '').trim().toLowerCase();
+      if (!fid || deletedSet.has(fid) || (fsid && deletedSet.has(`facid:${fsid}`))) {
+        continue;
+      }
+      byId.set(fid, f);
+    }
+    for (const f of incomingList) {
+      if (!f || typeof f !== 'object') continue;
+      const fid = String(f.id || '');
+      const fsid = String(f.staffId || '').trim().toLowerCase();
+      if (!fid || deletedSet.has(fid) || (fsid && deletedSet.has(`facid:${fsid}`))) {
+        continue;
+      }
+      const prev = byId.get(fid);
+      const merged: any = prev ? { ...prev, ...f, id: fid } : { ...f, id: fid };
+      const incomingPlain =
+        typeof f.password === 'string' ? f.password.trim() : '';
+      const incomingHash =
+        typeof f.passwordHash === 'string' ? f.passwordHash.trim() : '';
+      let passwordChanged = false;
+      if (incomingPlain) {
+        merged.passwordHash = hashStudentPassword(incomingPlain);
+        passwordChanged = true;
+      } else if (incomingHash) {
+        merged.passwordHash = hashStudentPassword(incomingHash);
+      } else if (prev?.passwordHash) {
+        merged.passwordHash = prev.passwordHash;
+      } else if (typeof prev?.password === 'string' && prev.password.trim()) {
+        merged.passwordHash = hashStudentPassword(prev.password.trim());
+      }
+      delete merged.password;
+      const statusDeactivated =
+        prev && prev.status !== 'Inactive' && merged.status === 'Inactive';
+      const baseVersion = Math.max(
+        1,
+        Number(prev?.sessionVersion || 1),
+        Number(f.sessionVersion || 1)
+      );
+      merged.sessionVersion =
+        passwordChanged || statusDeactivated
+          ? Math.max(baseVersion, Number(prev?.sessionVersion || 1) + 1)
+          : baseVersion;
+      byId.set(fid, merged);
+    }
+    return Array.from(byId.values());
+  };
+
+  const faculty = mergeFacultyList();
 
   const subjects = canMutateAdminData
     ? mergeArrayById(current.subjects, incoming.subjects, deletedSet, false, false, true)
@@ -890,6 +1020,13 @@ function mergeServerStates(
     incoming.activities,
     deletedSet
   ).slice(0, 25);
+  const staffAuditLogs = mergeArrayById(
+    current.staffAuditLogs,
+    canMutateAdminData ? incoming.staffAuditLogs : [],
+    deletedSet
+  )
+    .sort((a: any, b: any) => Number(b?.updatedAtMs || 0) - Number(a?.updatedAtMs || 0))
+    .slice(0, 120);
   const retakeRequests = canMutateAdminData
     ? mergeArrayById(
         current.retakeRequests,
@@ -926,6 +1063,7 @@ function mergeServerStates(
   return {
     subjects,
     students,
+    faculty,
     exams,
     questions,
     attempts,
@@ -933,6 +1071,7 @@ function mergeServerStates(
     certificates,
     certificateTemplate,
     activities,
+    staffAuditLogs,
     retakeRequests,
     settings,
     deletedIds: Array.from(deletedSet),
@@ -1098,6 +1237,8 @@ async function startServer() {
 
   // Sliding-Window Rate Limiters (campus NAT-friendly: 300+ students/15m on 1 IP, per-Student-ID enforcement)
   const adminLoginLimiter = new SlidingWindowRateLimiter(15, 15 * 60 * 1000);
+  const facultyLoginIpLimiter = new SlidingWindowRateLimiter(120, 15 * 60 * 1000);
+  const facultyLoginFailLimiter = new SlidingWindowRateLimiter(10, 15 * 60 * 1000);
   const studentLoginIpLimiter = new SlidingWindowRateLimiter(600, 15 * 60 * 1000);
   const studentLoginFailLimiter = new SlidingWindowRateLimiter(10, 15 * 60 * 1000);
   const otpLimiter = new SlidingWindowRateLimiter(10, 15 * 60 * 1000);
@@ -1131,6 +1272,7 @@ async function startServer() {
     String(req.ip || req.socket?.remoteAddress || 'unknown-client').trim();
 
   const ADMIN_SESSION_COOKIE = 'examflow_admin_session';
+  const FACULTY_SESSION_COOKIE = 'examflow_faculty_session';
   const STUDENT_SESSION_COOKIE = 'examflow_student_session';
   const SESSION_COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60; // 1 year (persists until explicit Logout)
 
@@ -1216,6 +1358,17 @@ async function startServer() {
     res: express.Response
   ) => clearSessionCookie(req, res, ADMIN_SESSION_COOKIE);
 
+  const setFacultySessionCookie = (
+    req: express.Request,
+    res: express.Response,
+    token: string
+  ) => setSessionCookie(req, res, FACULTY_SESSION_COOKIE, token);
+
+  const clearFacultySessionCookie = (
+    req: express.Request,
+    res: express.Response
+  ) => clearSessionCookie(req, res, FACULTY_SESSION_COOKIE);
+
   const setStudentSessionCookie = (
     req: express.Request,
     res: express.Response,
@@ -1267,6 +1420,28 @@ async function startServer() {
     return adminAuth.verifyToken(cookieToken);
   };
 
+  const resolveFacultySession = (
+    req: express.Request,
+    requireCsrfForCookie = false
+  ) => {
+    const authHeader = String(req.headers.authorization || '').trim();
+    if (authHeader.toLowerCase().startsWith('bearer ')) {
+      const bearerToken = authHeader.slice(7).trim();
+      const bearerSession = adminAuth.verifyFacultySessionToken(bearerToken);
+      if (bearerSession) return bearerSession;
+    }
+
+    const cookieToken = parseCookieValue(
+      req.headers.cookie,
+      FACULTY_SESSION_COOKIE
+    );
+    if (!cookieToken) return null;
+    if (requireCsrfForCookie && !verifyCookieCsrf(req)) {
+      return null;
+    }
+    return adminAuth.verifyFacultySessionToken(cookieToken);
+  };
+
   const resolveStudentSession = (
     req: express.Request,
     requireCsrfForCookie = false
@@ -1305,6 +1480,22 @@ async function startServer() {
     );
   };
 
+  const findCanonicalFaculty = (
+    facultyList: any[] | undefined,
+    id?: string,
+    staffId?: string
+  ): any | undefined => {
+    if (!Array.isArray(facultyList)) return undefined;
+    const cleanId = String(id || '').trim();
+    const cleanStaffId = String(staffId || '').trim().toLowerCase();
+    return facultyList.find(
+      (f: any) =>
+        (cleanId && String(f?.id || '') === cleanId) ||
+        (cleanStaffId &&
+          String(f?.staffId || '').trim().toLowerCase() === cleanStaffId)
+    );
+  };
+
   const stripStudentSecrets = (student: any): any => {
     if (!student || typeof student !== 'object') return student;
     const { password: _p, passwordHash: _ph, ...safe } = student;
@@ -1312,6 +1503,111 @@ async function startServer() {
       ...safe,
       hasPassword: Boolean(student.passwordHash || student.password),
     };
+  };
+
+  const stripFacultySecrets = (faculty: any): any => {
+    if (!faculty || typeof faculty !== 'object') return faculty;
+    const { password: _p, passwordHash: _ph, ...safe } = faculty;
+    return {
+      ...safe,
+      hasPassword: Boolean(faculty.passwordHash || faculty.password),
+    };
+  };
+
+  const buildFacultyUserProfile = (faculty: any) => ({
+    id: faculty.id,
+    name: faculty.name,
+    email: faculty.email,
+    role: 'faculty' as const,
+    staffId: faculty.staffId,
+    department: faculty.department,
+    designation: faculty.designation,
+    assignedSubjectIds: Array.isArray(faculty.assignedSubjectIds)
+      ? faculty.assignedSubjectIds
+      : [],
+    assignedSections: normalizeAndDedupeServerSections(
+      Array.isArray(faculty.assignedSections) ? faculty.assignedSections : []
+    ),
+  });
+
+  const isServerSubjectInFacultyScope = (faculty: any, subjectId?: string): boolean => {
+    if (!subjectId) return false;
+    const subs = Array.isArray(faculty?.assignedSubjectIds)
+      ? faculty.assignedSubjectIds
+      : [];
+    return subs.includes(String(subjectId));
+  };
+
+  const isServerSectionInFacultyScope = (faculty: any, section?: string): boolean => {
+    const secs = normalizeAndDedupeServerSections(
+      Array.isArray(faculty?.assignedSections) ? faculty.assignedSections : []
+    );
+    if (secs.length === 0) return false;
+    return secs.includes(normalizeServerSection(section || 'A'));
+  };
+
+  const isServerExamInFacultyScope = (
+    faculty: any,
+    exam: any,
+    students: any[] = []
+  ): boolean => {
+    if (!exam || !isServerSubjectInFacultyScope(faculty, exam.subjectId)) return false;
+    const secs = new Set(
+      normalizeAndDedupeServerSections(
+        Array.isArray(faculty?.assignedSections) ? faculty.assignedSections : []
+      )
+    );
+    if (secs.size === 0) return false;
+    const cohorts = normalizeAndDedupeServerSections(
+      Array.isArray(exam.assignedCohorts) ? exam.assignedCohorts : []
+    );
+    if (cohorts.some((c) => secs.has(c))) return true;
+    const stuIds = Array.isArray(exam.assignedStudentIds)
+      ? exam.assignedStudentIds
+      : [];
+    if (stuIds.length > 0 && students.length > 0) {
+      const stuById = new Map(students.map((s: any) => [String(s?.id || ''), s]));
+      if (
+        stuIds.some((sid: any) => {
+          const stu = stuById.get(String(sid));
+          return stu ? secs.has(normalizeServerSection(stu.section)) : false;
+        })
+      ) {
+        return true;
+      }
+    }
+    return cohorts.length === 0 && stuIds.length === 0;
+  };
+
+  const isServerAttemptInFacultyScope = (
+    faculty: any,
+    attempt: any,
+    exams: any[],
+    students: any[]
+  ): boolean => {
+    const exam = exams.find((e: any) => String(e?.id || '') === String(attempt?.examId || ''));
+    if (!exam || !isServerExamInFacultyScope(faculty, exam, students)) return false;
+    const stu = students.find(
+      (s: any) => String(s?.id || '') === String(attempt?.studentId || '')
+    );
+    if (!stu) return false;
+    return isServerSectionInFacultyScope(faculty, stu.section);
+  };
+
+  const isServerRetakeInFacultyScope = (
+    faculty: any,
+    reqItem: any,
+    exams: any[],
+    students: any[]
+  ): boolean => {
+    const exam = exams.find((e: any) => String(e?.id || '') === String(reqItem?.examId || ''));
+    if (!exam || !isServerExamInFacultyScope(faculty, exam, students)) return false;
+    const stu = students.find(
+      (s: any) => String(s?.id || '') === String(reqItem?.studentId || '')
+    );
+    const sec = stu?.section || reqItem?.section;
+    if (!sec) return false;
+    return isServerSectionInFacultyScope(faculty, sec);
   };
 
   const buildStudentUserProfile = (student: any) => ({
@@ -1359,12 +1655,14 @@ async function startServer() {
       state: {
         subjects: [],
         students: [],
+        faculty: [],
         exams: [],
         questions: [],
         attempts: [],
         violations: [],
         certificates: [],
         activities: [],
+        staffAuditLogs: [],
         retakeRequests: [],
         publicSummary: getPublicSummary(payload.state),
         settings: {
@@ -1398,16 +1696,105 @@ async function startServer() {
     const students = Array.isArray(payload.state?.students)
       ? payload.state.students.map(stripStudentSecrets)
       : [];
+    const faculty = Array.isArray(payload.state?.faculty)
+      ? payload.state.faculty.map(stripFacultySecrets)
+      : [];
     const retakeRequests = Array.isArray(payload.state?.retakeRequests)
       ? payload.state.retakeRequests
+      : [];
+    const staffAuditLogs = Array.isArray(payload.state?.staffAuditLogs)
+      ? payload.state.staffAuditLogs
       : [];
     return {
       updatedAt: payload.updatedAt,
       state: {
         ...payload.state,
         students,
+        faculty,
         retakeRequests,
+        staffAuditLogs,
         publicSummary: getPublicSummary(payload.state),
+      },
+    };
+  };
+
+  const buildFacultyStateView = (
+    payload: SharedSyncPayload,
+    faculty: any
+  ): SharedSyncPayload => {
+    const st = payload.state || {};
+    const allStudents = Array.isArray(st.students) ? st.students : [];
+    const allSubjects = Array.isArray(st.subjects) ? st.subjects : [];
+    const allExams = Array.isArray(st.exams) ? st.exams : [];
+    const allQuestions = Array.isArray(st.questions) ? st.questions : [];
+    const allAttempts = Array.isArray(st.attempts) ? st.attempts : [];
+    const allViolations = Array.isArray(st.violations) ? st.violations : [];
+    const allRetakes = Array.isArray(st.retakeRequests) ? st.retakeRequests : [];
+    const allCerts = Array.isArray(st.certificates) ? st.certificates : [];
+
+    const scopedSubjects = allSubjects.filter((s: any) =>
+      isServerSubjectInFacultyScope(faculty, s?.id)
+    );
+    const scopedStudents = allStudents
+      .filter((s: any) => isServerSectionInFacultyScope(faculty, s?.section))
+      .map(stripStudentSecrets);
+    const scopedExams = allExams.filter((e: any) =>
+      isServerExamInFacultyScope(faculty, e, allStudents)
+    );
+    const scopedExamIds = new Set(scopedExams.map((e: any) => String(e?.id || '')));
+    const scopedSubjectIds = new Set(scopedSubjects.map((s: any) => String(s?.id || '')));
+
+    const scopedQuestions = allQuestions.filter(
+      (q: any) =>
+        scopedExamIds.has(String(q?.examId || '')) &&
+        scopedSubjectIds.has(String(q?.subjectId || ''))
+    );
+    const scopedAttempts = allAttempts.filter((a: any) =>
+      isServerAttemptInFacultyScope(faculty, a, allExams, allStudents)
+    );
+    const scopedAttemptIds = new Set(scopedAttempts.map((a: any) => String(a?.id || '')));
+    const scopedViolations = allViolations.filter((v: any) => {
+      const exam = allExams.find((e: any) => String(e?.id || '') === String(v?.examId || ''));
+      if (!exam || !isServerExamInFacultyScope(faculty, exam, allStudents)) return false;
+      const stu = allStudents.find((s: any) => String(s?.id || '') === String(v?.studentId || ''));
+      return stu ? isServerSectionInFacultyScope(faculty, stu.section) : false;
+    });
+    const scopedRetakes = allRetakes.filter((r: any) =>
+      isServerRetakeInFacultyScope(faculty, r, allExams, allStudents)
+    );
+    const scopedCerts = allCerts.filter((c: any) =>
+      scopedAttemptIds.has(String(c?.attemptId || ''))
+    );
+
+    const rawSettings = st.settings || {};
+    const safeSettings = {
+      ...rawSettings,
+      adminEmail: '',
+    };
+    delete safeSettings.adminPassword;
+
+    return {
+      updatedAt: payload.updatedAt,
+      state: {
+        subjects: scopedSubjects,
+        students: scopedStudents,
+        faculty: [],
+        exams: scopedExams,
+        questions: scopedQuestions,
+        attempts: scopedAttempts,
+        violations: scopedViolations,
+        retakeRequests: scopedRetakes,
+        certificates: scopedCerts,
+        certificateTemplate: st.certificateTemplate,
+        activities: Array.isArray(st.activities) ? st.activities.slice(0, 15) : [],
+        staffAuditLogs: [],
+        settings: safeSettings,
+        publicSummary: getPublicSummary(st),
+        deletedIds: Array.isArray(st.deletedIds) ? st.deletedIds : [],
+        deletedTimestamps: st.deletedTimestamps || {},
+        settingsUpdatedAt: st.settingsUpdatedAt || 0,
+        templateUpdatedAt: st.templateUpdatedAt || 0,
+        adminUpdatedAt: st.adminUpdatedAt || 0,
       },
     };
   };
@@ -1513,6 +1900,7 @@ async function startServer() {
       state: {
         subjects: Array.isArray(st.subjects) ? st.subjects : [],
         students: [stripStudentSecrets(student)],
+        faculty: [],
         exams: visibleExams,
         questions: visibleQuestions,
         attempts: ownAttempts,
@@ -1520,6 +1908,7 @@ async function startServer() {
         certificates: ownCertificates,
         certificateTemplate: st.certificateTemplate,
         activities: [],
+        staffAuditLogs: [],
         retakeRequests: ownRetakeRequests,
         settings: safeSettings,
         publicSummary: getPublicSummary(st),
@@ -1726,7 +2115,7 @@ async function startServer() {
       if (!adminSession && !studentSession) {
         res.status(401).json({
           ok: false,
-          error: 'Please sign in to compile and run code.',
+          error: 'Please sign in as a Student or Administrator to compile and run code.',
         });
         return;
       }
@@ -1744,6 +2133,7 @@ async function startServer() {
       }
 
       await ensureHydratedIfEmpty();
+      const isStaffSession = Boolean(adminSession);
 
       const allowedLangs = new Set<string>([
         'python',
@@ -1787,7 +2177,7 @@ async function startServer() {
           (q: any) => String(q?.id || '') === questionId
         );
         if (!matchedQuestion || matchedQuestion.type !== 'programming') {
-          if (adminSession && (mode === 'custom' || Array.isArray(req.body?.testCases))) {
+          if (isStaffSession && (mode === 'custom' || Array.isArray(req.body?.testCases))) {
             matchedQuestion = null;
           } else {
             res.status(404).json({ ok: false, error: 'Programming question not found.' });
@@ -1797,7 +2187,7 @@ async function startServer() {
 
         if (matchedQuestion) {
           // Verify Student is permitted to access this exam's question
-          if (!adminSession && studentSession) {
+          if (!isStaffSession && studentSession) {
             const canonicalStudent = findCanonicalStudent(
               memoryStore.state?.students,
               studentSession.id,
@@ -1845,14 +2235,14 @@ async function startServer() {
           language,
           canonicalTestCases,
           maxMarks,
-          !adminSession
+          !isStaffSession
         );
         res.json(outcome);
         return;
       }
 
-      // Admin-only ad-hoc test cases preview (for QuestionBank creation/testing before saving)
-      if (adminSession && Array.isArray(req.body?.testCases)) {
+      // Staff (Admin or Faculty) ad-hoc test cases preview (for QuestionBank creation/testing before saving)
+      if (isStaffSession && Array.isArray(req.body?.testCases)) {
         const adHocCases = req.body.testCases
           .slice(0, 25)
           .map((tc: any, idx: number) => ({
@@ -1886,7 +2276,7 @@ async function startServer() {
     }
   });
 
-  // PDF Question Paper Text Extraction API using Mozilla pdfjs-dist (Admin-only + rate-limited)
+  // PDF Question Paper Text Extraction API using Mozilla pdfjs-dist (Super Admin only + rate-limited)
   app.post('/api/parse-pdf', async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -2050,6 +2440,7 @@ async function startServer() {
 
       if (result.token) {
         clearStudentSessionCookie(req, res);
+        clearFacultySessionCookie(req, res);
         setAdminSessionCookie(req, res, result.token);
       }
 
@@ -2097,6 +2488,7 @@ async function startServer() {
 
       if (result.token) {
         clearStudentSessionCookie(req, res);
+        clearFacultySessionCookie(req, res);
         setAdminSessionCookie(req, res, result.token);
       }
 
@@ -2454,6 +2846,7 @@ async function startServer() {
         email: String(student.email || ''),
       });
       clearAdminSessionCookie(req, res);
+      clearFacultySessionCookie(req, res);
       setStudentSessionCookie(req, res, token);
 
       res.json({
@@ -2518,6 +2911,211 @@ async function startServer() {
         adminAuth.revokeStudentSessionToken(cookieToken);
       }
       clearStudentSessionCookie(req, res);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Logout failed.' });
+    }
+  });
+
+  // Faculty Authentication (Staff ID or Email + Salted Scrypt Password + Session Version Check)
+  app.post('/api/auth/faculty/login', async (req, res) => {
+    try {
+      const ipLimit = facultyLoginIpLimiter.check(`faculty-ip:${getClientIpKey(req)}`);
+      if (!ipLimit.allowed) {
+        res.setHeader('Retry-After', String(ipLimit.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          error: 'Too many login requests from this network. Please wait a minute and try again.',
+        });
+        return;
+      }
+      await ensureHydratedIfEmpty();
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+      const rawId = String(req.body?.identifier || '').trim();
+      const rawPass = String(req.body?.password || '').trim();
+      const normalizedId = rawId.toLowerCase();
+      const compactId = normalizedId.replace(/\s+/g, '');
+
+      if (!normalizedId || !rawPass) {
+        res.status(400).json({
+          ok: false,
+          error: 'Please enter your Staff ID (or institutional email) and password.',
+        });
+        return;
+      }
+
+      const inputFailKey = `faculty-fail:input:${compactId}`;
+      const inputCheck = facultyLoginFailLimiter.isBlocked(inputFailKey);
+      if (!inputCheck.allowed) {
+        res.setHeader('Retry-After', String(inputCheck.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          error: `Too many incorrect password attempts for this account. Please wait ${inputCheck.retryAfterSec} seconds and try again.`,
+        });
+        return;
+      }
+
+      const facultyList: any[] = Array.isArray(memoryStore.state?.faculty)
+        ? memoryStore.state.faculty
+        : [];
+      const faculty = facultyList.find((f: any) => {
+        const fid = String(f?.staffId || '').trim().toLowerCase();
+        const fidCompact = fid.replace(/\s+/g, '');
+        const email = String(f?.email || '').trim().toLowerCase();
+        return (
+          (fid && (fid === normalizedId || fidCompact === compactId)) ||
+          (email && email === normalizedId)
+        );
+      });
+
+      if (!faculty) {
+        facultyLoginFailLimiter.record(inputFailKey);
+        res.status(401).json({
+          ok: false,
+          error: 'Faculty account not found. Please contact the Department Super Admin.',
+        });
+        return;
+      }
+
+      const canonicalFailKey = `faculty-fail:id:${String(faculty.id)}`;
+      const canonicalCheck = facultyLoginFailLimiter.isBlocked(canonicalFailKey);
+      if (!canonicalCheck.allowed) {
+        res.setHeader('Retry-After', String(canonicalCheck.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          error: `Too many incorrect password attempts for this account. Please wait ${canonicalCheck.retryAfterSec} seconds and try again.`,
+        });
+        return;
+      }
+
+      if (faculty.status === 'Inactive') {
+        res.status(403).json({
+          ok: false,
+          error: 'Your faculty account is currently inactive. Please contact the Department Super Admin.',
+        });
+        return;
+      }
+
+      const storedSecret = String(faculty.passwordHash || faculty.password || '');
+      const valid = await verifyStudentPasswordAsync(
+        rawPass,
+        storedSecret,
+        String(faculty.staffId || '')
+      );
+      if (!valid) {
+        facultyLoginFailLimiter.record(inputFailKey);
+        facultyLoginFailLimiter.record(canonicalFailKey);
+        res.status(401).json({
+          ok: false,
+          error: 'Invalid faculty password. Please check your credentials or contact the Department Super Admin.',
+        });
+        return;
+      }
+
+      facultyLoginFailLimiter.reset(inputFailKey);
+      facultyLoginFailLimiter.reset(canonicalFailKey);
+      const canonicalCompactFid = String(faculty.staffId || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '');
+      const canonicalCompactEmail = String(faculty.email || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '');
+      if (canonicalCompactFid) {
+        facultyLoginFailLimiter.reset(`faculty-fail:input:${canonicalCompactFid}`);
+      }
+      if (canonicalCompactEmail) {
+        facultyLoginFailLimiter.reset(`faculty-fail:input:${canonicalCompactEmail}`);
+      }
+
+      if (!isHashedStudentPassword(faculty.passwordHash)) {
+        faculty.passwordHash = await hashStudentPasswordAsync(rawPass);
+        delete faculty.password;
+        saveServerState(
+          { updatedAt: Date.now(), state: memoryStore.state },
+          true,
+          { deferDiskFlush: true }
+        );
+      }
+
+      const token = adminAuth.issueFacultySessionToken({
+        id: String(faculty.id),
+        staffId: String(faculty.staffId),
+        email: String(faculty.email || ''),
+        sessionVersion: Math.max(1, Number(faculty.sessionVersion || 1)),
+      });
+      clearAdminSessionCookie(req, res);
+      clearStudentSessionCookie(req, res);
+      setFacultySessionCookie(req, res, token);
+
+      res.json({
+        ok: true,
+        token,
+        user: buildFacultyUserProfile(faculty),
+      });
+    } catch {
+      res.status(500).json({
+        ok: false,
+        error: 'Authentication server encountered an error. Please try again.',
+      });
+    }
+  });
+
+  app.get('/api/auth/faculty/session', async (req, res) => {
+    try {
+      await ensureHydratedIfEmpty();
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const session = resolveFacultySession(req, false);
+      if (!session) {
+        res.status(200).json({ ok: true, authenticated: false });
+        return;
+      }
+      const faculty = findCanonicalFaculty(
+        memoryStore.state?.faculty,
+        session.id,
+        session.staffId
+      );
+      if (
+        !faculty ||
+        faculty.status === 'Inactive' ||
+        Number(faculty.sessionVersion || 1) !== Number(session.sessionVersion || 1)
+      ) {
+        clearFacultySessionCookie(req, res);
+        res.status(200).json({ ok: true, authenticated: false });
+        return;
+      }
+      res.status(200).json({
+        ok: true,
+        authenticated: true,
+        user: buildFacultyUserProfile(faculty),
+      });
+    } catch {
+      res.status(500).json({ ok: false, authenticated: false });
+    }
+  });
+
+  app.post('/api/auth/faculty/logout', (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const authHeader = String(req.headers.authorization || '').trim();
+      const hasBearer = authHeader.toLowerCase().startsWith('bearer ');
+      const cookieToken = parseCookieValue(
+        req.headers.cookie,
+        FACULTY_SESSION_COOKIE
+      );
+      if (!hasBearer && cookieToken && !verifyCookieCsrf(req)) {
+        res.status(403).json({ ok: false, error: 'Cross-site logout request blocked.' });
+        return;
+      }
+      if (hasBearer) {
+        adminAuth.revokeFacultySessionToken(authHeader.slice(7).trim());
+      }
+      if (cookieToken) {
+        adminAuth.revokeFacultySessionToken(cookieToken);
+      }
+      clearFacultySessionCookie(req, res);
       res.json({ ok: true });
     } catch {
       res.status(500).json({ ok: false, error: 'Logout failed.' });
@@ -2646,6 +3244,25 @@ async function startServer() {
         return;
       }
 
+      const facultySession = resolveFacultySession(req, false);
+      if (facultySession) {
+        const faculty = findCanonicalFaculty(
+          memoryStore.state?.faculty,
+          facultySession.id,
+          facultySession.staffId
+        );
+        if (
+          faculty &&
+          faculty.status !== 'Inactive' &&
+          Number(faculty.sessionVersion || 1) ===
+            Number(facultySession.sessionVersion || 1)
+        ) {
+          res.json(buildFacultyStateView(memoryStore, faculty));
+          return;
+        }
+        clearFacultySessionCookie(req, res);
+      }
+
       const studentSession = resolveStudentSession(req, false);
       if (studentSession) {
         const student = findCanonicalStudent(
@@ -2672,9 +3289,11 @@ async function startServer() {
       await ensureHydratedIfEmpty();
       const incomingState = req.body?.state;
       const replaceAll = Boolean(req.body?.replaceAll);
-      const requestedRole: 'admin' | 'student' | 'anonymous' =
+      const requestedRole: 'admin' | 'faculty' | 'student' | 'anonymous' =
         req.body?.role === 'admin'
           ? 'admin'
+          : req.body?.role === 'faculty'
+          ? 'faculty'
           : req.body?.role === 'student'
           ? 'student'
           : 'anonymous';
@@ -2734,7 +3353,39 @@ async function startServer() {
                     : stu;
                 })
               : [];
-            nextState = { ...incomingState, students: incomingStudents };
+            const prevFaculty: any[] = Array.isArray(memoryStore.state?.faculty)
+              ? memoryStore.state.faculty
+              : [];
+            const incomingFaculty: any[] = Array.isArray(incomingState.faculty)
+              ? incomingState.faculty.map((fac: any) => {
+                  if (
+                    (typeof fac?.password === 'string' && fac.password.trim()) ||
+                    (typeof fac?.passwordHash === 'string' && fac.passwordHash.trim())
+                  ) {
+                    return fac;
+                  }
+                  const prevMatch = findCanonicalFaculty(
+                    prevFaculty,
+                    fac?.id,
+                    fac?.staffId
+                  );
+                  return prevMatch?.passwordHash
+                    ? {
+                        ...fac,
+                        passwordHash: prevMatch.passwordHash,
+                        sessionVersion: Math.max(
+                          Number(fac?.sessionVersion || 1),
+                          Number(prevMatch.sessionVersion || 1)
+                        ),
+                      }
+                    : fac;
+                })
+              : prevFaculty;
+            nextState = {
+              ...incomingState,
+              students: incomingStudents,
+              faculty: incomingFaculty,
+            };
           } else {
             nextState = mergeServerStates(
               memoryStore.state,
@@ -2751,6 +3402,15 @@ async function startServer() {
         }
 
         res.json(buildAdminStateView(memoryStore));
+        return;
+      }
+
+      if (requestedRole === 'faculty') {
+        res.status(403).json({
+          ok: false,
+          error:
+            'Faculty Portal is view-only. Modifying records requires Administrator access.',
+        });
         return;
       }
 

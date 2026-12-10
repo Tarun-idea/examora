@@ -1939,4 +1939,479 @@ test('examStore enforces retake lock on completed/terminated exams, validates st
   );
 });
 
+test('ServerAdminAuthService issues, verifies, rejects tampered, and revokes signed faculty session tokens', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { ServerAdminAuthService } = await import('../../serverAuth.ts');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'examflow-fac-auth-'));
+  try {
+    const auth = new ServerAdminAuthService(tmpDir);
+    const token = auth.issueFacultySessionToken({
+      id: 'fac-ai-101',
+      staffId: 'fac-ai-101',
+      email: 'Kavitha.S@Panimalar.ac.in',
+      sessionVersion: 2,
+    });
+
+    assert.ok(token.startsWith('fac.'), 'Faculty token must use fac. prefix');
+
+    const verified = auth.verifyFacultySessionToken(token);
+    assert.ok(verified, 'Valid faculty token must verify');
+    assert.equal(verified.id, 'fac-ai-101');
+    assert.equal(verified.staffId, 'FAC-AI-101');
+    assert.equal(verified.email, 'kavitha.s@panimalar.ac.in');
+    assert.equal(verified.sessionVersion, 2);
+
+    // Tampered signature must be rejected
+    const parts = token.split('.');
+    const tamperedSig =
+      parts[2].slice(0, -2) + (parts[2].endsWith('aa') ? 'bb' : 'aa');
+    assert.equal(
+      auth.verifyFacultySessionToken(`${parts[0]}.${parts[1]}.${tamperedSig}`),
+      null,
+      'Tampered faculty token signature must fail verification'
+    );
+
+    // Tampered payload must be rejected
+    const fakePayload = Buffer.from(
+      JSON.stringify({
+        role: 'faculty',
+        sid: verified.sid,
+        id: 'fac-other',
+        staffId: 'FAC-OTHER',
+        email: 'other@panimalar.ac.in',
+        sessionVersion: 99,
+        iat: Date.now(),
+        exp: Date.now() + 60_000,
+      }),
+      'utf8'
+    ).toString('base64url');
+    assert.equal(
+      auth.verifyFacultySessionToken(`fac.${fakePayload}.${parts[2]}`),
+      null,
+      'Tampered faculty payload must fail verification'
+    );
+
+    // Revocation immediately invalidates the token
+    auth.revokeFacultySessionToken(token);
+    assert.equal(
+      auth.verifyFacultySessionToken(token),
+      null,
+      'Revoked faculty session token must immediately fail verification'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('parseFacultyCsvText parses subject codes, section ranges, ALL sections, optional passwords, and flags row-level errors', async () => {
+  const { parseFacultyCsvText } = await import('./facultyImport.ts');
+
+  const subjects: any[] = [
+    { id: 'sub-ad3491', code: 'AD3491', name: 'Fundamentals of Data Science', status: 'Active' },
+    { id: 'sub-cs3391', code: 'CS3391', name: 'Object Oriented Programming', status: 'Active' },
+    { id: 'sub-ad3501', code: 'AD3501', name: 'Deep Learning', status: 'Active' },
+  ];
+
+  const csv = [
+    'Staff ID,Full Name,Email,Password,Department,Designation,Subject Codes,Sections',
+    'FAC-AI-201,Dr. Kavitha Sundaram,kavitha@panimalar.ac.in,Faculty@2026,AI & Data Science,Associate Professor,AD3491;CS3391,A-C',
+    'FAC-AI-202,Prof. Karthik Rajan,karthik@panimalar.ac.in,,AI & Data Science,Assistant Professor,AD3501,ALL',
+    'FAC-AI-203,Dr. Bad Subject,badsub@panimalar.ac.in,Pass@123,AI & Data Science,Professor,UNKNOWN999,A;B',
+    'FAC-AI-204,Dr. Bad Section,badsec@panimalar.ac.in,Pass@123,AI & Data Science,Professor,AD3491,Z',
+    'FAC-AI-205,Dr. Bad Email,not-an-email,Pass@123,AI & Data Science,Professor,AD3491,A',
+    'FAC-AI-201,Duplicate Staff,dup@panimalar.ac.in,Pass@123,AI & Data Science,Assistant Professor,AD3491,A',
+  ].join('\n');
+
+  const parsed = parseFacultyCsvText(csv, subjects);
+  assert.equal(parsed.totalRows, 6);
+  assert.equal(parsed.validRows.length, 2);
+  assert.equal(parsed.errors.length, 4);
+
+  // Row 2: range A-C + two subject codes + custom password
+  const row1 = parsed.validRows[0];
+  assert.equal(row1.rowNumber, 2);
+  assert.equal(row1.staffId, 'FAC-AI-201');
+  assert.deepEqual(row1.assignedSubjectIds, ['sub-ad3491', 'sub-cs3391']);
+  assert.deepEqual(row1.assignedSections, ['A', 'B', 'C']);
+  assert.equal(row1.hasCustomPassword, true);
+  assert.equal(row1.password, 'Faculty@2026');
+
+  // Row 3: ALL sections + blank password
+  const row2 = parsed.validRows[1];
+  assert.equal(row2.rowNumber, 3);
+  assert.equal(row2.staffId, 'FAC-AI-202');
+  assert.deepEqual(row2.assignedSubjectIds, ['sub-ad3501']);
+  assert.equal(row2.assignedSections.length, 12);
+  assert.equal(row2.assignedSections[0], 'A');
+  assert.equal(row2.assignedSections[11], 'L');
+  assert.equal(row2.hasCustomPassword, false);
+
+  // Error row numbers match CSV lines 4, 5, 6, 7
+  assert.deepEqual(
+    parsed.errors.map((e) => e.rowNumber),
+    [4, 5, 6, 7]
+  );
+  assert.match(parsed.errors[0].message, /unknown subject/i);
+  assert.match(parsed.errors[1].message, /section/i);
+  assert.match(parsed.errors[2].message, /email/i);
+  assert.match(parsed.errors[3].message, /duplicate/i);
+});
+
+test('filterStateForFacultyScope and isRetakeInFacultyScope enforce strict subject AND section intersection', async () => {
+  const { filterStateForFacultyScope, isRetakeInFacultyScope } = await import(
+    '../services/examStore.ts'
+  );
+
+  const facultyScope = {
+    assignedSubjectIds: ['sub-ml'],
+    assignedSections: ['A', 'B'],
+  };
+
+  const students: any[] = [
+    { id: 'stu-a', name: 'Ananya', studentId: 'PEC-A1', section: 'A', status: 'Active' },
+    { id: 'stu-b', name: 'Bala', studentId: 'PEC-B1', section: 'B', status: 'Active' },
+    { id: 'stu-d', name: 'Deepak', studentId: 'PEC-D1', section: 'D', status: 'Active' },
+  ];
+
+  const subjects: any[] = [
+    { id: 'sub-ml', code: 'AD3491', name: 'Machine Learning' },
+    { id: 'sub-os', code: 'CS3451', name: 'Operating Systems' },
+  ];
+
+  const exams: any[] = [
+    { id: 'exam-ml-ab', subjectId: 'sub-ml', title: 'ML Midsem A/B', assignedCohorts: ['A', 'B'], assignedStudentIds: [] },
+    { id: 'exam-ml-d', subjectId: 'sub-ml', title: 'ML Midsem D', assignedCohorts: ['D'], assignedStudentIds: [] },
+    { id: 'exam-os-a', subjectId: 'sub-os', title: 'OS Midsem A', assignedCohorts: ['A'], assignedStudentIds: [] },
+  ];
+
+  const questions: any[] = [
+    { id: 'q-ml-ab', examId: 'exam-ml-ab', subjectId: 'sub-ml', prompt: 'In scope Q' },
+    { id: 'q-ml-d', examId: 'exam-ml-d', subjectId: 'sub-ml', prompt: 'Out of section Q' },
+    { id: 'q-os-a', examId: 'exam-os-a', subjectId: 'sub-os', prompt: 'Out of subject Q' },
+  ];
+
+  const attempts: any[] = [
+    { id: 'att-ml-a', examId: 'exam-ml-ab', studentId: 'stu-a', status: 'Submitted' },
+    { id: 'att-ml-d', examId: 'exam-ml-ab', studentId: 'stu-d', status: 'Submitted' },
+    { id: 'att-os-a', examId: 'exam-os-a', studentId: 'stu-a', status: 'Submitted' },
+  ];
+
+  const violations: any[] = [
+    { id: 'vio-ml-a', attemptId: 'att-ml-a', examId: 'exam-ml-ab', studentId: 'stu-a', type: 'Tab Switch' },
+    { id: 'vio-ml-d', attemptId: 'att-ml-d', examId: 'exam-ml-d', studentId: 'stu-d', type: 'Tab Switch' },
+    { id: 'vio-os-a', attemptId: 'att-os-a', examId: 'exam-os-a', studentId: 'stu-a', type: 'Tab Switch' },
+  ];
+
+  const retakeRequests: any[] = [
+    { id: 'rtk-ml-a', examId: 'exam-ml-ab', studentId: 'stu-a', section: 'A', status: 'pending' },
+    { id: 'rtk-ml-d', examId: 'exam-ml-d', studentId: 'stu-d', section: 'D', status: 'pending' },
+    { id: 'rtk-os-a', examId: 'exam-os-a', studentId: 'stu-a', section: 'A', status: 'pending' },
+  ];
+
+  const certificates: any[] = [
+    { id: 'cert-ml-a', attemptId: 'att-ml-a', studentId: 'stu-a', examId: 'exam-ml-ab' },
+    { id: 'cert-os-a', attemptId: 'att-os-a', studentId: 'stu-a', examId: 'exam-os-a' },
+  ];
+
+  assert.equal(isRetakeInFacultyScope(facultyScope, retakeRequests[0], exams, students), true);
+  assert.equal(isRetakeInFacultyScope(facultyScope, retakeRequests[1], exams, students), false);
+  assert.equal(isRetakeInFacultyScope(facultyScope, retakeRequests[2], exams, students), false);
+
+  const filtered = filterStateForFacultyScope(
+    {
+      subjects,
+      students,
+      faculty: [{ id: 'fac-secret', staffId: 'FAC-1', name: 'Secret' } as any],
+      staffAuditLogs: [{ id: 'aud-1', actorId: 'a', actorName: 'Admin', actorRole: 'admin', action: 'Test', target: 'X', timestamp: '' }],
+      exams,
+      questions,
+      attempts,
+      violations,
+      retakeRequests,
+      certificates,
+    },
+    facultyScope
+  );
+
+  assert.deepEqual(filtered.subjects.map((s) => s.id), ['sub-ml']);
+  assert.deepEqual(filtered.students.map((s) => s.id), ['stu-a', 'stu-b']);
+  assert.deepEqual(filtered.exams.map((e) => e.id), ['exam-ml-ab']);
+  assert.deepEqual(filtered.questions.map((q) => q.id), ['q-ml-ab']);
+  assert.deepEqual(filtered.attempts.map((a) => a.id), ['att-ml-a']);
+  assert.deepEqual(filtered.violations.map((v) => v.id), ['vio-ml-a']);
+  assert.deepEqual(filtered.retakeRequests.map((r) => r.id), ['rtk-ml-a']);
+  assert.deepEqual(filtered.certificates.map((c) => c.id), ['cert-ml-a']);
+  assert.deepEqual(filtered.faculty, [], 'Faculty directory must be stripped from faculty state view');
+  assert.deepEqual(filtered.staffAuditLogs, [], 'Staff audit logs must be stripped from faculty state view');
+});
+
+test('examStore manages faculty CRUD, bumps sessionVersion on password reset/deactivation, and enforces faculty retake scope', async () => {
+  const { examStore } = await import('../services/examStore.ts');
+
+  // Ensure Super Admin session for CRUD
+  (examStore as any).state.isAuthenticated = true;
+  (examStore as any).state.currentUser = {
+    id: 'admin-super',
+    name: 'Super Admin',
+    email: 'admin@pec.edu',
+    role: 'admin',
+  };
+
+  const subIn = examStore.addSubject({
+    code: 'RBAC-101',
+    name: 'RBAC In-Scope Subject',
+    description: 'In-scope subject',
+    cohorts: ['A', 'B'],
+    webcamProctoring: false,
+  });
+  const subOut = examStore.addSubject({
+    code: 'RBAC-202',
+    name: 'RBAC Out-of-Scope Subject',
+    description: 'Out-of-scope subject',
+    cohorts: ['A', 'D'],
+    webcamProctoring: false,
+  });
+
+  // 1. Add faculty
+  const created = examStore.addFaculty({
+    staffId: 'fac-rbac-01',
+    name: 'Dr. Meena Krishnan',
+    email: 'Meena.K@panimalar.ac.in',
+    department: 'AI & Data Science',
+    designation: 'Associate Professor',
+    assignedSubjectIds: [subIn.id],
+    assignedSections: ['A'],
+    password: 'InitialPassword@1',
+  });
+  assert.equal(created.staffId, 'FAC-RBAC-01');
+  assert.equal(created.email, 'meena.k@panimalar.ac.in');
+  assert.equal(created.sessionVersion, 1);
+  assert.equal(created.status, 'Active');
+
+  // 2. Update assignments without password/status change -> sessionVersion unchanged
+  const updatedScope = examStore.updateFaculty(created.id, {
+    assignedSections: ['A', 'B'],
+  });
+  assert.ok(updatedScope);
+  assert.deepEqual(updatedScope.assignedSections, ['A', 'B']);
+  assert.equal(updatedScope.sessionVersion, 1);
+
+  // 3. Password reset -> bumps sessionVersion from 1 to 2
+  const resetOk = examStore.resetFacultyPassword(created.id, 'NewSecure@2026');
+  assert.equal(resetOk, true);
+  const afterReset = examStore.getState().faculty.find((f) => f.id === created.id);
+  assert.equal(afterReset?.sessionVersion, 2);
+
+  // 4. Deactivate -> bumps sessionVersion from 2 to 3; Reactivate keeps 3
+  const deactivated = examStore.toggleFacultyStatus(created.id);
+  assert.equal(deactivated?.status, 'Inactive');
+  assert.equal(deactivated?.sessionVersion, 3);
+  const reactivated = examStore.toggleFacultyStatus(created.id);
+  assert.equal(reactivated?.status, 'Active');
+  assert.equal(reactivated?.sessionVersion, 3);
+
+  // 5. Bulk import: skip existing by default, add new, then update existing when opted in
+  const bulkFirst = examStore.bulkImportFaculty(
+    [
+      {
+        staffId: 'FAC-RBAC-01',
+        name: 'Should Skip',
+        email: 'meena.k@panimalar.ac.in',
+        assignedSubjectIds: [subIn.id],
+        assignedSections: ['A'],
+      },
+      {
+        staffId: 'FAC-RBAC-02',
+        name: 'Prof. Arun Kumar',
+        email: 'arun.k@panimalar.ac.in',
+        assignedSubjectIds: [subOut.id],
+        assignedSections: ['D'],
+      },
+    ],
+    { updateExisting: false }
+  );
+  assert.deepEqual(bulkFirst, { added: 1, updated: 0, skipped: 1 });
+
+  const bulkUpdate = examStore.bulkImportFaculty(
+    [
+      {
+        staffId: 'FAC-RBAC-02',
+        name: 'Prof. Arun Kumar (Senior)',
+        email: 'arun.k@panimalar.ac.in',
+        password: 'Rotated@2026',
+        assignedSubjectIds: [subOut.id],
+        assignedSections: ['C', 'D'],
+      },
+    ],
+    { updateExisting: true }
+  );
+  assert.deepEqual(bulkUpdate, { added: 0, updated: 1, skipped: 0 });
+  const updatedBulkFac = examStore
+    .getState()
+    .faculty.find((f) => f.staffId === 'FAC-RBAC-02');
+  assert.equal(updatedBulkFac?.name, 'Prof. Arun Kumar (Senior)');
+  assert.equal(updatedBulkFac?.sessionVersion, 2);
+
+  // 6. Faculty scoped retake approval vs out-of-scope rejection
+  const stuA = examStore.addStudent({
+    name: 'Scoped Student A',
+    studentId: 'PEC-RBAC-A1',
+    email: 'rbac.a1@pec.edu',
+    department: 'AI & Data Science',
+    year: 'Year 3',
+    section: 'A',
+  });
+  const examIn = examStore.addExam({
+    title: 'In-Scope ML Exam',
+    subjectId: subIn.id,
+    subjectName: subIn.name,
+    description: 'In-scope exam',
+    instructions: 'Follow rules',
+    scheduledDate: '2026-05-01',
+    startTime: '09:00',
+    durationMinutes: 45,
+    totalMarks: 20,
+    passingMarks: 10,
+    status: 'Published',
+    webcamProctoring: false,
+    assignedCohorts: ['A', 'B'],
+    assignedStudentIds: [stuA.id],
+  });
+  const examOut = examStore.addExam({
+    title: 'Out-of-Scope OS Exam',
+    subjectId: subOut.id,
+    subjectName: subOut.name,
+    description: 'Out-of-scope exam',
+    instructions: 'Follow rules',
+    scheduledDate: '2026-05-01',
+    startTime: '11:00',
+    durationMinutes: 45,
+    totalMarks: 20,
+    passingMarks: 10,
+    status: 'Published',
+    webcamProctoring: false,
+    assignedCohorts: ['A'],
+    assignedStudentIds: [stuA.id],
+  });
+
+  // Finish one attempt in each exam so retake requests can be created
+  const attIn = examStore.startOrResumeAttempt(examIn.id, stuA.id, true)!;
+  examStore.submitAttempt(attIn.id);
+  const attOut = examStore.startOrResumeAttempt(examOut.id, stuA.id, true)!;
+  examStore.submitAttempt(attOut.id);
+
+  (examStore as any).state.currentUser = {
+    id: stuA.id,
+    name: stuA.name,
+    email: stuA.email,
+    role: 'student',
+    studentId: stuA.studentId,
+    section: stuA.section,
+  };
+  const reqIn = await examStore.submitRetakeRequest(
+    examIn.id,
+    'Network disconnected during in-scope lab exam.'
+  );
+  const reqOut = await examStore.submitRetakeRequest(
+    examOut.id,
+    'Network disconnected during out-of-scope lab exam.'
+  );
+  assert.equal(reqIn.ok, true);
+  assert.equal(reqOut.ok, true);
+
+  // Switch active session to Faculty (assigned subIn + sections A, B) — strictly VIEW-ONLY
+  (examStore as any).state.currentUser = {
+    id: created.id,
+    name: created.name,
+    email: created.email,
+    role: 'faculty',
+    staffId: created.staffId,
+    assignedSubjectIds: [subIn.id],
+    assignedSections: ['A', 'B'],
+  };
+
+  // Faculty cannot approve, reject, revoke, or directly unlock retakes (even for in-scope subjects/sections)
+  const outApprove = examStore.approveRetakeRequest(reqOut.request!.id, 'Trying out-of-scope');
+  assert.equal(outApprove.ok, false);
+  assert.match(outApprove.error || '', /view-only/i);
+
+  const inApprove = examStore.approveRetakeRequest(
+    reqIn.request!.id,
+    'Trying in-scope approval as Faculty'
+  );
+  assert.equal(inApprove.ok, false);
+  assert.match(inApprove.error || '', /view-only/i);
+
+  const inReject = examStore.rejectRetakeRequest(reqIn.request!.id, 'Trying reject');
+  assert.equal(inReject.ok, false);
+  assert.match(inReject.error || '', /view-only/i);
+
+  const directUnlock = examStore.grantDirectRetake(stuA.id, examIn.id, 'Trying direct unlock');
+  assert.equal(directUnlock.ok, false);
+  assert.match(directUnlock.error || '', /view-only/i);
+
+  const stillPendingRecord = examStore
+    .getState()
+    .retakeRequests.find((r) => r.id === reqIn.request!.id);
+  assert.equal(stillPendingRecord?.status, 'pending');
+
+  // Faculty cannot mutate exams, questions, grades, or published results
+  const examCountBefore = examStore.getState().exams.length;
+  examStore.updateExam(examIn.id, { title: 'Tampered By Faculty' });
+  assert.equal(
+    examStore.getState().exams.find((e) => e.id === examIn.id)?.title,
+    'In-Scope ML Exam'
+  );
+  examStore.deleteExam(examIn.id);
+  assert.equal(examStore.getState().exams.length, examCountBefore);
+
+  const qCountBefore = examStore.getState().questions.length;
+  examStore.addQuestion({
+    examId: examIn.id,
+    subjectId: subIn.id,
+    type: 'mcq',
+    text: 'Blocked Faculty Question',
+    marks: 5,
+    difficulty: 'Easy',
+  });
+  assert.equal(examStore.getState().questions.length, qCountBefore);
+
+  const feedbackBefore = examStore
+    .getState()
+    .attempts.find((a) => a.id === attIn.id)?.overallFeedback;
+  examStore.publishAttemptResult(attIn.id, 'Blocked Faculty Publish');
+  assert.equal(
+    examStore.getState().attempts.find((a) => a.id === attIn.id)?.overallFeedback,
+    feedbackBefore
+  );
+
+  // 7. Super Admin retains full control: can approve retake and delete faculty with tombstone
+  (examStore as any).state.currentUser = {
+    id: 'admin-super',
+    name: 'Super Admin',
+    email: 'admin@pec.edu',
+    role: 'admin',
+  };
+  const adminApprove = examStore.approveRetakeRequest(
+    reqIn.request!.id,
+    'Approved by Super Admin'
+  );
+  assert.equal(adminApprove.ok, true);
+  assert.equal(
+    examStore.getState().retakeRequests.find((r) => r.id === reqIn.request!.id)?.status,
+    'approved'
+  );
+
+  examStore.deleteFaculty(created.id);
+  assert.equal(
+    examStore.getState().faculty.some((f) => f.id === created.id),
+    false
+  );
+  assert.ok(examStore.getState().deletedIds?.includes(created.id));
+});
+
+
 

@@ -22,6 +22,7 @@ type LeaderboardSortOrder =
 
 export const LeaderboardPage: React.FC = () => {
   const state = examStore.getState();
+  const isFaculty = state.currentUser.role === 'faculty';
   const [selectedExamId, setSelectedExamId] = useState<string>('ALL');
   const [categoryTab, setCategoryTab] = useState<
     'overall' | 'contests' | 'exams' | 'college'
@@ -245,7 +246,9 @@ export const LeaderboardPage: React.FC = () => {
                       <th className="py-3.5 px-4">Accuracy</th>
                       <th className="py-3.5 px-4">Outcome</th>
                       <th className="py-3.5 px-4">Publication</th>
-                      <th className="py-3.5 px-4 text-right">Action</th>
+                      {!isFaculty && (
+                        <th className="py-3.5 px-4 text-right">Action</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EFECE6] dark:divide-purple-500/15 text-xs">
@@ -312,6 +315,10 @@ export const LeaderboardPage: React.FC = () => {
                               <span className="px-2.5 py-1 rounded-lg bg-violet-50 dark:bg-purple-500/20 text-violet-700 dark:text-purple-300 text-[11px] font-bold">
                                 Published
                               </span>
+                            ) : isFaculty ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-bold">
+                                Pending
+                              </span>
                             ) : (
                               <button
                                 type="button"
@@ -324,51 +331,53 @@ export const LeaderboardPage: React.FC = () => {
                               </button>
                             )}
                           </td>
-                          <td className="py-4 px-4 text-right whitespace-nowrap">
-                            {confirmDeleteAttemptId === att.id ? (
-                              <div className="inline-flex items-center gap-1.5">
+                          {!isFaculty && (
+                            <td className="py-4 px-4 text-right whitespace-nowrap">
+                              {confirmDeleteAttemptId === att.id ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const ok = examStore.deleteAttempt(att.id);
+                                      setConfirmDeleteAttemptId(null);
+                                      if (ok) {
+                                        setDeleteNotice(
+                                          `Deleted result record for ${att.studentName} (${att.examTitle}).`
+                                        );
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteAttemptId(null)}
+                                    className="px-2 py-1 rounded-lg bg-[#F3F1EC] hover:bg-[#E7E4DC] dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-bold cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    const ok = examStore.deleteAttempt(att.id);
-                                    setConfirmDeleteAttemptId(null);
-                                    if (ok) {
-                                      setDeleteNotice(
-                                        `Deleted result record for ${att.studentName} (${att.examTitle}).`
-                                      );
-                                    }
-                                  }}
-                                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                                  aria-label={`Delete result for ${att.studentName}`}
+                                  onClick={() => setConfirmDeleteAttemptId(att.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 text-[11px] font-bold cursor-pointer"
                                 >
-                                  Confirm
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Delete
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteAttemptId(null)}
-                                  className="px-2 py-1 rounded-lg bg-[#F3F1EC] hover:bg-[#E7E4DC] dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-bold cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                aria-label={`Delete result for ${att.studentName}`}
-                                onClick={() => setConfirmDeleteAttemptId(att.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 text-[11px] font-bold cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                Delete
-                              </button>
-                            )}
-                          </td>
+                              )}
+                            </td>
+                          )}
                         </tr>
                         );
                       })
                     ) : (
                       <tr>
                         <td
-                          colSpan={9}
+                          colSpan={isFaculty ? 8 : 9}
                           className="py-10 text-center text-xs text-slate-500 dark:text-slate-400"
                         >
                           No examination attempts recorded yet. Rankings populate

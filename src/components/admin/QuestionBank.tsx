@@ -41,6 +41,7 @@ interface QuestionBankProps {
 
 export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => {
   const state = examStore.getState();
+  const isFaculty = state.currentUser.role === 'faculty';
   const [selectedExamId, setSelectedExamId] = useState<string>(
     initialExamId || state.exams[0]?.id || 'ALL'
   );
@@ -416,23 +417,35 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
           <div className="flex items-center gap-2.5">
             <HelpCircle className="w-6 h-6 text-blue-600" />
             <h1 className="text-2xl font-extrabold text-slate-900">
-              Question Bank &amp; Question Paper Import Studio
+              {isFaculty
+                ? 'Question Bank (View Only)'
+                : 'Question Bank & Question Paper Import Studio'}
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Import question papers from <strong>PDF, CSV, TXT, or JSON</strong>, author MCQ, Descriptive &amp; Coding items, and preview both the <strong>Official Printable Paper</strong> and <strong>Post-Publish Student Exam Screen</strong>.
+            {isFaculty ? (
+              <>
+                Browse MCQ, Descriptive &amp; Coding items for your assigned subjects and preview both the <strong>Official Printable Paper</strong> and <strong>Post-Publish Student Exam Screen</strong>.
+              </>
+            ) : (
+              <>
+                Import question papers from <strong>PDF, CSV, TXT, or JSON</strong>, author MCQ, Descriptive &amp; Coding items, and preview both the <strong>Official Printable Paper</strong> and <strong>Post-Publish Student Exam Screen</strong>.
+              </>
+            )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowImportModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold shadow-md shadow-purple-600/25 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Upload className="w-4 h-4" />
-            Import Paper (PDF / CSV / JSON)
-          </button>
+          {!isFaculty && (
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold shadow-md shadow-purple-600/25 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-4 h-4" />
+              Import Paper (PDF / CSV / JSON)
+            </button>
+          )}
 
           {activePreviewExam && (
             <button
@@ -445,14 +458,16 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={openNewQuestionBuilder}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            Add Question
-          </button>
+          {!isFaculty && (
+            <button
+              type="button"
+              onClick={openNewQuestionBuilder}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              Add Question
+            </button>
+          )}
         </div>
       </div>
 
@@ -546,40 +561,41 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
                 <Monitor className="w-3.5 h-3.5 text-purple-600" />
                 What Displays After Publish
               </button>
-              {activePreviewExam.status === 'Draft' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    examStore.updateExam(activePreviewExam.id, {
-                      status: 'Published',
-                    });
-                    setStatusBanner({
-                      type: 'success',
-                      text: `Published "${activePreviewExam.title}"! It is now visible in Student Login.`,
-                    });
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  Publish Exam to Students
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    examStore.updateExam(activePreviewExam.id, {
-                      status: 'Draft',
-                    });
-                    setStatusBanner({
-                      type: 'success',
-                      text: `Moved "${activePreviewExam.title}" to Draft mode — it is now hidden from Student Login.`,
-                    });
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
-                >
-                  Set as Draft (Hide from Students)
-                </button>
-              )}
+              {!isFaculty &&
+                (activePreviewExam.status === 'Draft' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      examStore.updateExam(activePreviewExam.id, {
+                        status: 'Published',
+                      });
+                      setStatusBanner({
+                        type: 'success',
+                        text: `Published "${activePreviewExam.title}"! It is now visible in Student Login.`,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Publish Exam to Students
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      examStore.updateExam(activePreviewExam.id, {
+                        status: 'Draft',
+                      });
+                      setStatusBanner({
+                        type: 'success',
+                        text: `Moved "${activePreviewExam.title}" to Draft mode — it is now hidden from Student Login.`,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    Set as Draft (Hide from Students)
+                  </button>
+                ))}
             </div>
           )}
         </div>
@@ -592,7 +608,7 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
       </div>
 
       {/* Centered Floating Add / Edit Question Modal (Matching Create New Examination Modal) */}
-      {showAddForm && (
+      {!isFaculty && showAddForm && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
@@ -1179,31 +1195,33 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    aria-label={`Edit question ${index + 1}`}
-                    onClick={() => openEditQuestionBuilder(q)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition-colors cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Delete question ${index + 1}`}
-                    onClick={() => {
-                      examStore.deleteQuestion(q.id);
-                      setStatusBanner({
-                        type: 'success',
-                        text: `Deleted question Q${index + 1} from question bank.`,
-                      });
-                    }}
-                    className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+                {!isFaculty && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Edit question ${index + 1}`}
+                      onClick={() => openEditQuestionBuilder(q)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete question ${index + 1}`}
+                      onClick={() => {
+                        examStore.deleteQuestion(q.id);
+                        setStatusBanner({
+                          type: 'success',
+                          text: `Deleted question Q${index + 1} from question bank.`,
+                        });
+                      }}
+                      className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {q.type === 'mcq' && q.options && (
@@ -1329,32 +1347,40 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
               No questions authored for this examination yet
             </div>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Import an entire question paper from a <strong>PDF, CSV, TXT, or JSON</strong> file, or click <strong>Add First Question</strong> to author items manually.
+              {isFaculty ? (
+                'Questions added by Administrators for your assigned subjects will appear here for read-only review.'
+              ) : (
+                <>
+                  Import an entire question paper from a <strong>PDF, CSV, TXT, or JSON</strong> file, or click <strong>Add First Question</strong> to author items manually.
+                </>
+              )}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setShowImportModal(true)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold shadow-md shadow-purple-600/20 transition-colors cursor-pointer"
-              >
-                <Upload className="w-4 h-4" />
-                Import Question Paper (PDF / CSV / JSON)
-              </button>
-              <button
-                type="button"
-                onClick={openNewQuestionBuilder}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-colors cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                Add First Question
-              </button>
-            </div>
+            {!isFaculty && (
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowImportModal(true)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold shadow-md shadow-purple-600/20 transition-colors cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  Import Question Paper (PDF / CSV / JSON)
+                </button>
+                <button
+                  type="button"
+                  onClick={openNewQuestionBuilder}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add First Question
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* Question Paper Import Modal (PDF / CSV / TXT / JSON) */}
-      {showImportModal && (
+      {!isFaculty && showImportModal && (
         <QuestionPaperImportModal
           initialExamId={selectedExamId}
           onClose={() => setShowImportModal(false)}

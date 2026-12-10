@@ -46,6 +46,7 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
   onClose,
   initialMode = 'paper',
 }) => {
+  const isFaculty = examStore.getState().currentUser.role === 'faculty';
   const [previewMode, setPreviewMode] = useState<'paper' | 'student-view'>(
     initialMode
   );
@@ -150,6 +151,7 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
   const activeStudentQ = normalizedQuestions[safeStudentIndex];
 
   const handlePublishExamNow = () => {
+    if (isFaculty) return;
     if ((exam as StoreExam).id) {
       examStore.updateExam((exam as StoreExam).id, { status: 'Published' });
       setExamStatus('Published');
@@ -472,7 +474,7 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {examStatus === 'Draft' && (
+            {!isFaculty && examStatus === 'Draft' && (
               <button
                 type="button"
                 onClick={handlePublishExamNow}
@@ -947,59 +949,62 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                               </div>
                             </div>
 
-                            <button
-                              type="button"
-                              disabled={isRunningPreviewCode}
-                              onClick={async () => {
-                                if (isRunningPreviewCode) return;
-                                const lang = normalizeToNativeLanguage(
-                                  activeStudentQ.codingLanguage
-                                );
-                                const code =
-                                  previewCode[activeStudentQ.id] ??
-                                  (activeStudentQ.starterCode ||
-                                    STARTER_CODE_TEMPLATES[lang]);
-                                setIsRunningPreviewCode(true);
-                                setPreviewCodeError(null);
-                                try {
-                                  const res = await examStore.runCodeTestCases({
-                                    code,
-                                    language: lang,
-                                    testCases: activeStudentQ.testCases,
-                                    maxMarks: activeStudentQ.marks,
-                                  });
-                                  setPreviewCompilerLabel(res.compilerLabel || null);
-                                  if (!res.ok) {
+                            {!isFaculty && (
+                              <button
+                                type="button"
+                                disabled={isRunningPreviewCode}
+                                onClick={async () => {
+                                  if (isRunningPreviewCode) return;
+                                  const lang = normalizeToNativeLanguage(
+                                    activeStudentQ.codingLanguage
+                                  );
+                                  const code =
+                                    previewCode[activeStudentQ.id] ??
+                                    (activeStudentQ.starterCode ||
+                                      STARTER_CODE_TEMPLATES[lang]);
+                                  setIsRunningPreviewCode(true);
+                                  setPreviewCodeError(null);
+                                  try {
+                                    const res = await examStore.runCodeTestCases({
+                                      code,
+                                      language: lang,
+                                      testCases: activeStudentQ.testCases,
+                                      maxMarks: activeStudentQ.marks,
+                                    });
+                                    setPreviewCompilerLabel(res.compilerLabel || null);
+                                    if (!res.ok) {
+                                      setPreviewCodeResults(null);
+                                      setPreviewCodeError(
+                                        res.compilationError ||
+                                          res.error ||
+                                          'Could not reach the compiler server. Please try again.'
+                                      );
+                                    } else {
+                                      setPreviewCodeResults(res.results);
+                                      setPreviewCodeError(res.compilationError || null);
+                                    }
+                                  } catch {
                                     setPreviewCodeResults(null);
                                     setPreviewCodeError(
-                                      res.compilationError ||
-                                        res.error ||
-                                        'Could not reach the compiler server. Please try again.'
+                                      'Could not reach the compiler server. Please try again.'
                                     );
-                                  } else {
-                                    setPreviewCodeResults(res.results);
-                                    setPreviewCodeError(res.compilationError || null);
+                                  } finally {
+                                    setIsRunningPreviewCode(false);
                                   }
-                                } catch {
-                                  setPreviewCodeResults(null);
-                                  setPreviewCodeError(
-                                    'Could not reach the compiler server. Please try again.'
-                                  );
-                                } finally {
-                                  setIsRunningPreviewCode(false);
-                                }
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
-                            >
-                              <Play className="w-3 h-3 fill-white" />
-                              {isRunningPreviewCode
-                                ? 'Compiling...'
-                                : 'Compile & Run Tests'}
-                            </button>
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                              >
+                                <Play className="w-3 h-3 fill-white" />
+                                {isRunningPreviewCode
+                                  ? 'Compiling...'
+                                  : 'Compile & Run Tests'}
+                              </button>
+                            )}
                           </div>
 
                           <textarea
                             rows={6}
+                            readOnly={isFaculty}
                             value={
                               previewCode[activeStudentQ.id] ??
                               (activeStudentQ.starterCode ||
@@ -1009,12 +1014,13 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                                   )
                                 ])
                             }
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              if (isFaculty) return;
                               setPreviewCode((prev) => ({
                                 ...prev,
                                 [activeStudentQ.id]: e.target.value,
-                              }))
-                            }
+                              }));
+                            }}
                             className="code-editor-input w-full p-3.5 bg-[#070E22] text-emerald-400 font-mono text-xs focus:outline-none"
                           />
                         </div>

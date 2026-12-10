@@ -42,8 +42,17 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
   onNavigateToQuestions,
 }) => {
   const state = examStore.getState();
-  const [activeMode, setActiveMode] = useState<'exams' | 'assignments'>(viewMode);
-  const [showCreateModal, setShowCreateModal] = useState<boolean>(showCreateModalInit);
+  const isFaculty = state.currentUser.role === 'faculty';
+  const availableSections: string[] =
+    isFaculty && (state.currentUser.assignedSections || []).length > 0
+      ? normalizeAndDedupeSections(state.currentUser.assignedSections || [])
+      : [...ALL_SECTIONS];
+  const [activeMode, setActiveMode] = useState<'exams' | 'assignments'>(
+    isFaculty ? 'exams' : viewMode
+  );
+  const [showCreateModal, setShowCreateModal] = useState<boolean>(
+    !isFaculty && showCreateModalInit
+  );
   const [selectedExamForAssign, setSelectedExamForAssign] = useState<string>(
     state.exams[0]?.id || ''
   );
@@ -70,20 +79,20 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
   );
   const [status, setStatus] = useState<ExamStatus>('Published');
   const [assignedCohorts, setAssignedCohorts] = useState<string[]>([
-    ...ALL_SECTIONS,
+    ...availableSections,
   ]);
   const [webcamProctoring, setWebcamProctoring] = useState<boolean>(true);
   const [autoPublishAt, setAutoPublishAt] = useState<string>('');
 
   useEffect(() => {
-    setActiveMode(viewMode);
-  }, [viewMode]);
+    setActiveMode(isFaculty ? 'exams' : viewMode);
+  }, [viewMode, isFaculty]);
 
   useEffect(() => {
-    if (showCreateModalInit) {
+    if (showCreateModalInit && !isFaculty) {
       openNewExamModal();
     }
-  }, [showCreateModalInit]);
+  }, [showCreateModalInit, isFaculty]);
 
   const showBannerMessage = (msg: string) => {
     setStatusBanner(msg);
@@ -94,10 +103,14 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
 
   const openNewExamModal = () => {
     const defaultSub = state.subjects[0];
-    const defaultCohorts =
+    const subCohorts =
       defaultSub && defaultSub.cohorts.length > 0
-        ? normalizeAndDedupeSections(defaultSub.cohorts)
-        : [...ALL_SECTIONS];
+        ? normalizeAndDedupeSections(defaultSub.cohorts).filter((c) =>
+            availableSections.includes(c)
+          )
+        : [];
+    const defaultCohorts =
+      subCohorts.length > 0 ? subCohorts : [...availableSections];
 
     setEditingExamId(null);
     setFormError(null);
@@ -146,7 +159,10 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
     if (!editingExamId) {
       const sub = state.subjects.find((s) => s.id === nextSubId);
       if (sub && sub.cohorts.length > 0) {
-        setAssignedCohorts(normalizeAndDedupeSections(sub.cohorts));
+        const scoped = normalizeAndDedupeSections(sub.cohorts).filter((c) =>
+          availableSections.includes(c)
+        );
+        setAssignedCohorts(scoped.length > 0 ? scoped : [...availableSections]);
         setWebcamProctoring(sub.webcamProctoring);
       }
     }
@@ -160,10 +176,11 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
       return;
     }
 
+    const filteredSelected = normalizeAndDedupeSections(assignedCohorts).filter(
+      (c) => availableSections.includes(c)
+    );
     const cleanCohorts =
-      assignedCohorts.length > 0
-        ? normalizeAndDedupeSections(assignedCohorts)
-        : [...ALL_SECTIONS];
+      filteredSelected.length > 0 ? filteredSelected : [...availableSections];
     const validTotal = Math.max(1, Number(totalMarks) || 60);
     const validPassing = Math.min(
       validTotal,
@@ -497,7 +514,9 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            {activeMode === 'assignments'
+            {isFaculty
+              ? 'View scheduled examinations, durations, passing criteria, printable papers, and question banks for your assigned subjects and sections (View Only).'
+              : activeMode === 'assignments'
               ? 'Tick expected students or sections (A–L) to assign them to a particular examination or group.'
               : 'Configure independent examination durations, passing criteria, proctoring locks, and question banks.'}
           </p>
@@ -505,32 +524,34 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {/* Mode Switcher */}
-          <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200/80">
-            <button
-              type="button"
-              onClick={() => setActiveMode('exams')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                activeMode === 'exams'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              Examinations ({state.exams.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveMode('assignments')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                activeMode === 'assignments'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              Section & Student Matrix
-            </button>
-          </div>
+          {!isFaculty && (
+            <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setActiveMode('exams')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  activeMode === 'exams'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Examinations ({state.exams.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveMode('assignments')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  activeMode === 'assignments'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                Section & Student Matrix
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -541,14 +562,16 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
             Export Sheets / CSV
           </button>
 
-          <button
-            type="button"
-            onClick={openNewExamModal}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            Create Examination
-          </button>
+          {!isFaculty && (
+            <button
+              type="button"
+              onClick={openNewExamModal}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              Create Examination
+            </button>
+          )}
         </div>
       </div>
 
@@ -1110,68 +1133,70 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                         </h2>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
-                        {exam.status === 'Draft' ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              examStore.updateExam(exam.id, {
-                                status: 'Published',
-                              });
-                              showBannerMessage(
-                                `Published "${exam.title}" — now visible in Student Login.`
-                              );
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer"
-                            title="Publish immediately so students can view and take this examination"
-                          >
-                            <Sparkles className="w-3.5 h-3.5" />
-                            Publish to Students
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              examStore.updateExam(exam.id, {
-                                status: 'Draft',
-                              });
-                              showBannerMessage(
-                                `Moved "${exam.title}" to Draft — now hidden from Student Login.`
-                              );
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
-                            title="Move to Draft mode to hide this examination from Student Login"
-                          >
-                            Set as Draft (Hide)
-                          </button>
-                        )}
+                      {!isFaculty && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
+                          {exam.status === 'Draft' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                examStore.updateExam(exam.id, {
+                                  status: 'Published',
+                                });
+                                showBannerMessage(
+                                  `Published "${exam.title}" — now visible in Student Login.`
+                                );
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                              title="Publish immediately so students can view and take this examination"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              Publish to Students
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                examStore.updateExam(exam.id, {
+                                  status: 'Draft',
+                                });
+                                showBannerMessage(
+                                  `Moved "${exam.title}" to Draft — now hidden from Student Login.`
+                                );
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+                              title="Move to Draft mode to hide this examination from Student Login"
+                            >
+                              Set as Draft (Hide)
+                            </button>
+                          )}
 
-                        <select
-                          aria-label={`Status for ${exam.title}`}
-                          value={exam.status}
-                          onChange={(e) => {
-                            const nextStatus = e.target.value as ExamStatus;
-                            examStore.updateExam(exam.id, {
-                              status: nextStatus,
-                            });
-                            showBannerMessage(
-                              `Updated "${exam.title}" status to ${nextStatus} (${
-                                nextStatus === 'Draft'
-                                  ? 'Hidden from Student Login'
-                                  : 'Visible to Students'
-                              }).`
-                            );
-                          }}
-                          className="text-xs font-bold px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none cursor-pointer"
-                        >
-                          <option value="Draft">Draft (Hidden from Students)</option>
-                          <option value="Scheduled">Scheduled (Visible)</option>
-                          <option value="Published">Published (Live for Students)</option>
-                          <option value="Ongoing">Ongoing (Live)</option>
-                          <option value="Completed">Completed</option>
-                          <option value="Results Published">Results Published</option>
-                        </select>
-                      </div>
+                          <select
+                            aria-label={`Status for ${exam.title}`}
+                            value={exam.status}
+                            onChange={(e) => {
+                              const nextStatus = e.target.value as ExamStatus;
+                              examStore.updateExam(exam.id, {
+                                status: nextStatus,
+                              });
+                              showBannerMessage(
+                                `Updated "${exam.title}" status to ${nextStatus} (${
+                                  nextStatus === 'Draft'
+                                    ? 'Hidden from Student Login'
+                                    : 'Visible to Students'
+                                }).`
+                              );
+                            }}
+                            className="text-xs font-bold px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none cursor-pointer"
+                          >
+                            <option value="Draft">Draft (Hidden from Students)</option>
+                            <option value="Scheduled">Scheduled (Visible)</option>
+                            <option value="Published">Published (Live for Students)</option>
+                            <option value="Ongoing">Ongoing (Live)</option>
+                            <option value="Completed">Completed</option>
+                            <option value="Results Published">Results Published</option>
+                          </select>
+                        </div>
+                      )}
                     </div>
 
                     <p className="text-xs text-slate-600 mt-3 leading-relaxed line-clamp-2">
@@ -1181,14 +1206,21 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                     {/* Question Breakdown & Warnings */}
                     <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
                       {qCount === 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => onNavigateToQuestions(exam.id)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-bold hover:bg-amber-100 transition-colors cursor-pointer"
-                        >
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                          No questions added yet — Click to add questions
-                        </button>
+                        isFaculty ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-bold">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                            No questions added yet
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateToQuestions(exam.id)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-bold hover:bg-amber-100 transition-colors cursor-pointer"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                            No questions added yet — Click to add questions
+                          </button>
+                        )
                       ) : (
                         <>
                           {mcqCount > 0 && (
@@ -1240,18 +1272,25 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
                     <div className="flex items-center gap-2 text-xs text-slate-500">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedExamForAssign(exam.id);
-                          setActiveMode('assignments');
-                        }}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-blue-600 transition-colors cursor-pointer"
-                        title="Manage assigned sections and student eligibility"
-                      >
-                        <Users className="w-3.5 h-3.5 text-blue-500" />
-                        <span>{eligibleStudentsCount} students eligible</span>
-                      </button>
+                      {isFaculty ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                          <Users className="w-3.5 h-3.5 text-blue-500" />
+                          <span>{eligibleStudentsCount} students eligible</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedExamForAssign(exam.id);
+                            setActiveMode('assignments');
+                          }}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-blue-600 transition-colors cursor-pointer"
+                          title="Manage assigned sections and student eligibility"
+                        >
+                          <Users className="w-3.5 h-3.5 text-blue-500" />
+                          <span>{eligibleStudentsCount} students eligible</span>
+                        </button>
+                      )}
                       {exam.webcamProctoring && (
                         <>
                           <span>·</span>
@@ -1289,25 +1328,29 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                         <HelpCircle className="w-3.5 h-3.5" />
                         Questions ({qCount})
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`Edit ${exam.title}`}
-                        onClick={() => openEditExamModal(exam)}
-                        className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 transition-colors cursor-pointer"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${exam.title}`}
-                        onClick={() => {
-                          examStore.deleteExam(exam.id);
-                          showBannerMessage(`Deleted examination "${exam.title}".`);
-                        }}
-                        className="p-2 rounded-xl text-red-500 hover:bg-red-50 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {!isFaculty && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label={`Edit ${exam.title}`}
+                            onClick={() => openEditExamModal(exam)}
+                            className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${exam.title}`}
+                            onClick={() => {
+                              examStore.deleteExam(exam.id);
+                              showBannerMessage(`Deleted examination "${exam.title}".`);
+                            }}
+                            className="p-2 rounded-xl text-red-500 hover:bg-red-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1319,7 +1362,13 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                   No matching examinations found
                 </div>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Click <strong>Create Examination</strong> above to configure a live assessment, duration, passing criteria, and assigned student sections (A–L).
+                  {isFaculty ? (
+                    'No examinations are currently visible for your assigned subjects and sections.'
+                  ) : (
+                    <>
+                      Click <strong>Create Examination</strong> above to configure a live assessment, duration, passing criteria, and assigned student sections (A–L).
+                    </>
+                  )}
                 </p>
               </div>
             )}
@@ -1328,7 +1377,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
       )}
 
       {/* Create / Edit Examination Modal */}
-      {showCreateModal && (
+      {!isFaculty && showCreateModal && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
@@ -1478,28 +1527,32 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-slate-700">
-                    Assigned Student Sections (A – L)
+                    {isFaculty
+                      ? `Assigned Student Sections (${availableSections.join(', ')})`
+                      : 'Assigned Student Sections (A – L)'}
                   </label>
                   <div className="flex items-center gap-2 text-[11px]">
                     <button
                       type="button"
-                      onClick={() => setAssignedCohorts([...COHORT_SECTIONS])}
+                      onClick={() => setAssignedCohorts([...availableSections])}
                       className="font-bold text-blue-600 hover:underline cursor-pointer"
                     >
-                      Select All (A–L)
+                      {isFaculty ? 'Select All Assigned' : 'Select All (A–L)'}
                     </button>
                     <span className="text-slate-300">|</span>
                     <button
                       type="button"
-                      onClick={() => setAssignedCohorts(['A'])}
+                      onClick={() =>
+                        setAssignedCohorts([availableSections[0] || 'A'])
+                      }
                       className="font-bold text-slate-500 hover:underline cursor-pointer"
                     >
-                      Reset to Sec A
+                      Reset to Sec {availableSections[0] || 'A'}
                     </button>
                   </div>
                 </div>
                 <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5">
-                  {COHORT_SECTIONS.map((sec) => {
+                  {availableSections.map((sec) => {
                     const selected = assignedCohorts.includes(sec);
                     return (
                       <button

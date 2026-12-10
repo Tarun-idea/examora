@@ -1300,6 +1300,94 @@ export class ServerAdminAuthService {
   }
 
   /**
+   * Issue a 365-day HMAC-SHA256 signed faculty session token bound to id, staffId, email,
+   * and sessionVersion (incremented on password reset or deactivation for immediate revocation).
+   */
+  public issueFacultySessionToken(faculty: {
+    id: string;
+    staffId: string;
+    email: string;
+    sessionVersion?: number;
+  }): string {
+    const now = Date.now();
+    const sid = crypto.randomBytes(16).toString('hex');
+    const payload = {
+      role: 'faculty',
+      sid,
+      id: String(faculty.id || '').trim(),
+      staffId: String(faculty.staffId || '').trim().toUpperCase(),
+      email: String(faculty.email || '').trim().toLowerCase(),
+      sessionVersion: Math.max(1, Number(faculty.sessionVersion || 1)),
+      iat: now,
+      exp: now + SESSION_TTL_MS,
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.getSessionSigningKey())
+      .update(`faculty:${encoded}`)
+      .digest('base64url');
+    return `fac.${encoded}.${sig}`;
+  }
+
+  public verifyFacultySessionToken(rawToken: string): FacultySession | null {
+    if (!rawToken || typeof rawToken !== 'string') return null;
+    const parts = rawToken.trim().split('.');
+    if (parts.length !== 3 || parts[0] !== 'fac') return null;
+    const encoded = parts[1];
+    const providedSig = parts[2];
+    if (!encoded || !providedSig) return null;
+
+    const expectedSig = crypto
+      .createHmac('sha256', this.getSessionSigningKey())
+      .update(`faculty:${encoded}`)
+      .digest('base64url');
+    try {
+      const a = Buffer.from(providedSig, 'utf8');
+      const b = Buffer.from(expectedSig, 'utf8');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+      if (
+        !parsed ||
+        parsed.role !== 'faculty' ||
+        typeof parsed.sid !== 'string' ||
+        typeof parsed.id !== 'string' ||
+        typeof parsed.staffId !== 'string' ||
+        typeof parsed.exp !== 'number'
+      ) {
+        return null;
+      }
+      if (parsed.exp <= Date.now()) return null;
+      if (this.revokedSessionIds.has(`fac:${parsed.sid}`)) return null;
+      return {
+        token: rawToken.trim(),
+        sid: parsed.sid,
+        id: parsed.id,
+        staffId: parsed.staffId,
+        email: String(parsed.email || ''),
+        sessionVersion: Math.max(1, Number(parsed.sessionVersion || 1)),
+        createdAt: Number(parsed.iat || Date.now()),
+        expiresAt: parsed.exp,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  public revokeFacultySessionToken(rawToken: string): void {
+    const verified = this.verifyFacultySessionToken(rawToken);
+    if (!verified) return;
+    this.revokedSessionIds.add(`fac:${verified.sid}`);
+    this.saveRevokedToDisk();
+  }
+
+  /**
    * Test-only helper for unit tests to exercise OTP verification without real SMTP network calls.
    */
   public _issueTestOtpForUnitTests(targetEmail: string): string {
@@ -1317,6 +1405,17 @@ export interface StudentSession {
   id: string;
   studentId: string;
   email: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface FacultySession {
+  token: string;
+  sid: string;
+  id: string;
+  staffId: string;
+  email: string;
+  sessionVersion: number;
   createdAt: number;
   expiresAt: number;
 }

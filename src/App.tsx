@@ -35,6 +35,11 @@ const StudentManagement = lazy(() =>
     default: m.StudentManagement,
   }))
 );
+const FacultyManagement = lazy(() =>
+  import('./components/admin/FacultyManagement.tsx').then((m) => ({
+    default: m.FacultyManagement,
+  }))
+);
 const LeaderboardPage = lazy(() =>
   import('./components/admin/LeaderboardPage.tsx').then((m) => ({
     default: m.LeaderboardPage,
@@ -137,12 +142,19 @@ const PageLoader: React.FC = () => (
 );
 
 const ACTIVE_TAB_STORAGE_KEY = 'examflow_active_tab_v1';
+const ADMIN_ONLY_TABS = new Set([
+  'admin-faculty',
+  'admin-subjects',
+  'admin-certificates',
+  'admin-settings',
+]);
 const VALID_WORKSPACE_TABS = new Set([
   'admin-dashboard',
   'admin-exams',
   'admin-questions',
   'admin-subjects',
   'admin-students',
+  'admin-faculty',
   'admin-evaluations',
   'admin-leaderboard',
   'admin-certificates',
@@ -178,7 +190,9 @@ export function App() {
     () => !examStore.getState().isAuthenticated && examStore.hasSessionHint()
   );
   const [showWelcomePage, setShowWelcomePage] = useState<boolean>(true);
-  const [authInitialRole, setAuthInitialRole] = useState<'admin' | 'student'>('admin');
+  const [authInitialRole, setAuthInitialRole] = useState<
+    'admin' | 'faculty' | 'student'
+  >('admin');
 
   const [currentTab, setCurrentTab] = useState<string>(() => {
     const init = examStore.getState();
@@ -249,19 +263,24 @@ export function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Keep currentTab aligned when user switches between Admin and Student
+  // Keep currentTab aligned when user switches between Admin, Faculty, and Student
   useEffect(() => {
-    if (storeState.currentUser.role === 'admin' && currentTab.startsWith('student-')) {
+    const role = storeState.currentUser.role;
+    if ((role === 'admin' || role === 'faculty') && currentTab.startsWith('student-')) {
       setCurrentTab('admin-dashboard');
       setActiveExamSessionId(null);
       setViewingResultAttemptId(null);
-    } else if (storeState.currentUser.role === 'student' && currentTab.startsWith('admin-')) {
+    } else if (role === 'faculty' && ADMIN_ONLY_TABS.has(currentTab)) {
+      setCurrentTab('admin-dashboard');
+    } else if (role === 'student' && currentTab.startsWith('admin-')) {
       setCurrentTab('student-dashboard');
     }
   }, [storeState.currentUser.role, currentTab]);
 
   const currentUser = storeState.currentUser;
   const isAdmin = currentUser.role === 'admin';
+  const isFaculty = currentUser.role === 'faculty';
+  const isStaff = isAdmin || isFaculty;
 
   // =========================================================
   // STAGE 1 & STAGE 2: UNAUTHENTICATED WORKFLOW
@@ -299,7 +318,11 @@ export function App() {
           onSuccess={(role) => {
             const freshState = examStore.getState();
             setStoreState({ ...freshState });
-            setCurrentTab(role === 'admin' ? 'admin-dashboard' : 'student-dashboard');
+            setCurrentTab(
+              role === 'admin' || role === 'faculty'
+                ? 'admin-dashboard'
+                : 'student-dashboard'
+            );
           }}
           isDarkMode={isDarkMode}
           onToggleDarkMode={toggleMode}
@@ -318,7 +341,7 @@ export function App() {
     activeSessionExam &&
     String(activeSessionExam.status || '').trim().toLowerCase() === 'draft';
 
-  if (!isAdmin && activeExamSessionId && !isSessionExamDraft) {
+  if (!isStaff && activeExamSessionId && !isSessionExamDraft) {
     return (
       <PageErrorBoundary resetKey={`exam-${activeExamSessionId}`}>
         <Suspense fallback={<PageLoader />}>
@@ -363,11 +386,12 @@ export function App() {
       >
         <PageErrorBoundary resetKey={`${currentTab}-${viewingResultAttemptId || ''}`}>
           <Suspense fallback={<PageLoader />}>
-          {isAdmin ? (
+          {isStaff ? (
             <>
               {currentTab === 'admin-dashboard' && (
                 <AdminDashboard
                   onNavigate={(tab) => {
+                    if (isFaculty && ADMIN_ONLY_TABS.has(tab)) return;
                     setCurrentTab(tab);
                     setOpenCreateExamInit(false);
                   }}
@@ -393,9 +417,11 @@ export function App() {
                 <QuestionBank initialExamId={selectedQuestionExamId} />
               )}
 
-              {currentTab === 'admin-subjects' && <SubjectManagement />}
+              {currentTab === 'admin-subjects' && isAdmin && <SubjectManagement />}
 
               {currentTab === 'admin-students' && <StudentManagement />}
+
+              {currentTab === 'admin-faculty' && isAdmin && <FacultyManagement />}
 
               {currentTab === 'admin-evaluations' && (
                 <EvaluationStation viewMode="evaluations" />
@@ -403,13 +429,15 @@ export function App() {
 
               {currentTab === 'admin-leaderboard' && <LeaderboardPage />}
 
-              {currentTab === 'admin-certificates' && <CertificateManagement />}
+              {currentTab === 'admin-certificates' && isAdmin && (
+                <CertificateManagement />
+              )}
 
               {currentTab === 'admin-violations' && <ViolationMonitoring />}
 
               {currentTab === 'admin-retakes' && <RetakeRequestsPage />}
 
-              {currentTab === 'admin-settings' && <AdminSettingsPage />}
+              {currentTab === 'admin-settings' && isAdmin && <AdminSettingsPage />}
             </>
           ) : viewingResultAttemptId ? (
             <StudentResultsView

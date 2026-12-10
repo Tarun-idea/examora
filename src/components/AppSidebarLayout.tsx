@@ -20,6 +20,7 @@ import {
   X,
   Calendar,
   RotateCcw,
+  UserCheck,
 } from 'lucide-react';
 import { UserProfile, examStore } from '../services/examStore.ts';
 import { InstitutionalHeaderBrand } from './common/InstitutionalHeaderBrand.tsx';
@@ -55,6 +56,8 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
   const [showProfileMenu, setShowProfileMenu] = useState<boolean>(false);
 
   const isAdmin = currentUser.role === 'admin';
+  const isFaculty = currentUser.role === 'faculty';
+  const isStaff = isAdmin || isFaculty;
   const state = examStore.getState();
   const collegeLogoUrl = state.settings.collegeLogoUrl || '';
 
@@ -72,6 +75,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
   const adminNavItems: NavItem[] = [
     { id: 'admin-dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'admin-students', label: 'Students', icon: Users },
+    { id: 'admin-faculty', label: 'Faculty', icon: UserCheck },
     { id: 'admin-subjects', label: 'Subjects', icon: BookOpen },
     { id: 'admin-exams', label: 'Examinations', icon: FileText },
     { id: 'admin-questions', label: 'Question Bank', icon: HelpCircle },
@@ -88,6 +92,22 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
     { id: 'admin-settings', label: 'Settings', icon: Settings },
   ];
 
+  const facultyNavItems: NavItem[] = [
+    { id: 'admin-dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'admin-students', label: 'Students', icon: Users },
+    { id: 'admin-exams', label: 'Examinations', icon: FileText },
+    { id: 'admin-questions', label: 'Question Bank', icon: HelpCircle },
+    { id: 'admin-evaluations', label: 'Evaluation', icon: ClipboardCheck },
+    { id: 'admin-leaderboard', label: 'Results', icon: Trophy },
+    { id: 'admin-violations', label: 'Violations', icon: ShieldAlert },
+    {
+      id: 'admin-retakes',
+      label: 'Retake Requests',
+      icon: RotateCcw,
+      badgeCount: pendingRetakeCount,
+    },
+  ];
+
   const studentNavItems: NavItem[] = [
     { id: 'student-dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'student-exams', label: 'My Examinations', icon: FileText },
@@ -98,18 +118,24 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
     { id: 'student-profile', label: 'Student Profile', icon: Users },
   ];
 
-  const navItems = isAdmin ? adminNavItems : studentNavItems;
+  const navItems = isAdmin
+    ? adminNavItems
+    : isFaculty
+    ? facultyNavItems
+    : studentNavItems;
 
   const handleGlobalSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchQuery.trim().toLowerCase();
     if (!q) return;
-    if (isAdmin) {
+    if (isStaff) {
       if (q.includes('retake') || q.includes('unlock') || q.includes('request')) {
         onSelectTab('admin-retakes');
+      } else if (isAdmin && (q.includes('faculty') || q.includes('staff') || q.includes('rbac'))) {
+        onSelectTab('admin-faculty');
       } else if (q.includes('student') || q.includes('stu')) {
         onSelectTab('admin-students');
-      } else if (q.includes('subject') || q.includes('python') || q.includes('dbms')) {
+      } else if (isAdmin && (q.includes('subject') || q.includes('python') || q.includes('dbms'))) {
         onSelectTab('admin-subjects');
       } else if (q.includes('question') || q.includes('mcq')) {
         onSelectTab('admin-questions');
@@ -117,7 +143,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
         onSelectTab('admin-violations');
       } else if (q.includes('eval') || q.includes('grade') || q.includes('sub')) {
         onSelectTab('admin-evaluations');
-      } else if (q.includes('cert')) {
+      } else if (isAdmin && q.includes('cert')) {
         onSelectTab('admin-certificates');
       } else {
         onSelectTab('admin-exams');
@@ -230,7 +256,13 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
 
           <InstitutionalHeaderBrand
             logoUrl={collegeLogoUrl}
-            arenaSubtitle={isAdmin ? 'Admin Arena' : 'Student Arena'}
+            arenaSubtitle={
+              isAdmin
+                ? 'Admin Arena'
+                : isFaculty
+                ? 'Faculty Viewer'
+                : 'Student Arena'
+            }
             compact
             workspaceHeader
           />
@@ -287,7 +319,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                     Notifications ({state.activities.length})
                   </span>
                   <div className="flex items-center gap-3">
-                    {state.activities.length > 0 && (
+                    {!isFaculty && state.activities.length > 0 && (
                       <button
                         type="button"
                         onClick={() => examStore.clearAllActivities()}
@@ -320,15 +352,17 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                             {act.timeAgo}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          aria-label="Remove notification"
-                          title="Remove notification"
-                          onClick={() => examStore.deleteActivity(act.id)}
-                          className="p-1 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
+                        {!isFaculty && (
+                          <button
+                            type="button"
+                            aria-label="Remove notification"
+                            title="Remove notification"
+                            onClick={() => examStore.deleteActivity(act.id)}
+                            className="p-1 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     ))
                   ) : (
@@ -359,14 +393,18 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                   {currentUser.name}
                 </div>
                 <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 uppercase tracking-wider font-semibold">
-                  {isAdmin ? 'ADMINISTRATOR' : currentUser.studentId || 'STUDENT'}
+                  {isAdmin
+                    ? 'SUPER ADMIN'
+                    : isFaculty
+                    ? currentUser.staffId || 'SUBJECT FACULTY'
+                    : currentUser.studentId || 'STUDENT'}
                 </div>
               </div>
               <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
             </button>
 
             {showProfileMenu && (
-              <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#0E1132] rounded-2xl shadow-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-1.5 z-[100]">
+              <div className="absolute right-0 mt-2 w-60 bg-white dark:bg-[#0E1132] rounded-2xl shadow-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-1.5 z-[100]">
                 <div className="px-3 py-2 border-b border-[#E4E1DA] dark:border-purple-500/20">
                   <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                     {currentUser.name}
@@ -374,17 +412,30 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                     {currentUser.email}
                   </div>
+                  {isFaculty && (
+                    <div className="text-[10px] font-mono text-violet-700 dark:text-purple-300 mt-1 space-y-0.5">
+                      <div>Access: View Only</div>
+                      <div>
+                        Sections:{' '}
+                        {(currentUser.assignedSections || []).length > 0
+                          ? currentUser.assignedSections!.join(', ')
+                          : 'None'}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowProfileMenu(false);
-                    onSelectTab(isAdmin ? 'admin-settings' : 'student-profile');
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-violet-50 dark:hover:bg-purple-500/15 transition-colors cursor-pointer mt-1"
-                >
-                  {isAdmin ? 'General Settings' : 'Student Profile'}
-                </button>
+                {!isFaculty && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      onSelectTab(isAdmin ? 'admin-settings' : 'student-profile');
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-violet-50 dark:hover:bg-purple-500/15 transition-colors cursor-pointer mt-1"
+                  >
+                    {isAdmin ? 'General Settings' : 'Student Profile'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
