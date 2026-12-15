@@ -26,6 +26,7 @@ import {
   buildSampleFacultyCsv,
   parseFacultyCsvText,
 } from '../../utils/facultyImport.ts';
+import { escapeCsvCell } from '../../utils/csvSafe.ts';
 
 interface FacultyFormState {
   staffId: string;
@@ -304,6 +305,55 @@ export const FacultyManagement: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const handleExportFacultyCsv = () => {
+    if (filteredFaculty.length === 0) return;
+    const headers = [
+      'Staff ID',
+      'Full Name',
+      'Email',
+      'Department',
+      'Designation',
+      'Assigned Subjects',
+      'Sections',
+      'Status',
+    ];
+    const rows = filteredFaculty.map((member) => {
+      const subjectLabels = (member.assignedSubjectIds || [])
+        .map((id) => {
+          const s = subjectById.get(id);
+          return s ? `${s.code} (${s.name})` : id;
+        })
+        .join('; ');
+      return [
+        member.staffId,
+        member.name,
+        member.email,
+        member.department || '',
+        member.designation || '',
+        subjectLabels,
+        (member.assignedSections || []).join('; '),
+        member.status,
+      ].map(escapeCsvCell);
+    });
+    const csvContent = [
+      headers.map(escapeCsvCell).join(','),
+      ...rows.map((r) => r.join(',')),
+    ].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `examflow_faculty_directory_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setBanner({
+      type: 'success',
+      text: `Exported ${filteredFaculty.length} faculty account(s) to CSV.`,
+    });
+  };
+
   const handleCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -340,7 +390,16 @@ export const FacultyManagement: React.FC = () => {
             Create Subject Faculty viewer accounts and assign strict read-only subject and section (A–L) access scopes.
           </p>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={filteredFaculty.length === 0}
+            onClick={handleExportFacultyCsv}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-[#11153A] hover:bg-[#F3F1EC] dark:hover:bg-[#191E4D] disabled:opacity-50 border border-[#E4E1DA] dark:border-purple-500/30 text-xs font-bold text-slate-800 dark:text-slate-100 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -533,7 +592,7 @@ export const FacultyManagement: React.FC = () => {
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                 {facultyList.length === 0
-                  ? 'Add individual Subject Faculty accounts or upload a CSV roster to delegate exam authoring, evaluation, and retake approvals by subject and section.'
+                  ? 'Add individual Subject Faculty accounts or upload a CSV roster to grant read-only access to exams, students, results, and retake records by subject and section.'
                   : 'Try clearing your search text or selecting a different subject or section filter.'}
               </p>
               {facultyList.length === 0 && (
@@ -726,7 +785,7 @@ export const FacultyManagement: React.FC = () => {
               No staff audit events recorded yet
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Actions by Super Admin and Subject Faculty (exam creation, grading, retake approvals, and account changes) will appear here.
+              Administrative actions (exam creation, grading, retake approvals, and faculty account changes) will appear here.
             </p>
           </div>
         ) : (
@@ -782,7 +841,7 @@ export const FacultyManagement: React.FC = () => {
                   {editingFacultyId ? 'Edit Subject Faculty Account' : 'Add Subject Faculty Account'}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Faculty will only see and manage exams, students, and retakes matching both their assigned subjects and sections.
+                  Faculty will have view-only access to exams, questions, students, results, violations, and retake records matching both their assigned subjects and sections.
                 </p>
               </div>
               <button
@@ -942,34 +1001,44 @@ export const FacultyManagement: React.FC = () => {
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-3 rounded-xl border border-[#E4E1DA] dark:border-purple-500/25 bg-[#FAF9F7] dark:bg-[#090D24]">
-                  {subjects.map((sub) => {
-                    const checked = form.assignedSubjectIds.includes(sub.id);
-                    return (
-                      <label
-                        key={sub.id}
-                        className={`flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-violet-50 dark:bg-purple-500/15 border-violet-300 dark:border-purple-400/45'
-                            : 'bg-white dark:bg-[#0E1132] border-[#E4E1DA] dark:border-purple-500/20 hover:border-violet-300'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleFormSubject(sub.id)}
-                          className="mt-0.5 accent-violet-600"
-                        />
-                        <div className="text-xs leading-tight">
-                          <div className="font-mono font-bold text-slate-900 dark:text-white">
-                            {sub.code}
+                  {subjects.length === 0 ? (
+                    <div className="sm:col-span-2 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                      No subjects have been created yet. Add subjects in the{' '}
+                      <strong className="text-slate-700 dark:text-slate-200">
+                        Subjects
+                      </strong>{' '}
+                      workspace first so you can assign them to faculty accounts.
+                    </div>
+                  ) : (
+                    subjects.map((sub) => {
+                      const checked = form.assignedSubjectIds.includes(sub.id);
+                      return (
+                        <label
+                          key={sub.id}
+                          className={`flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-violet-50 dark:bg-purple-500/15 border-violet-300 dark:border-purple-400/45'
+                              : 'bg-white dark:bg-[#0E1132] border-[#E4E1DA] dark:border-purple-500/20 hover:border-violet-300'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleFormSubject(sub.id)}
+                            className="mt-0.5 accent-violet-600"
+                          />
+                          <div className="text-xs leading-tight">
+                            <div className="font-mono font-bold text-slate-900 dark:text-white">
+                              {sub.code}
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                              {sub.name}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                            {sub.name}
-                          </div>
-                        </div>
-                      </label>
-                    );
-                  })}
+                        </label>
+                      );
+                    })
+                  )}
                 </div>
               </div>
 

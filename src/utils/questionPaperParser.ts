@@ -475,6 +475,108 @@ if __name__ == "__main__":
     }
   }
 
+  if (lang === 'java') {
+    switch (inputKind) {
+      case 'array_n':
+        return `import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        if (!sc.hasNextInt()) return;
+        int n = sc.nextInt();
+        int[] arr = new int[n];
+        for (int i = 0; i < n; i++) {
+            arr[i] = sc.nextInt();
+        }
+
+        // TODO: ${todoHint}
+    }
+}`;
+      case 'array_n_k':
+        return `import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        if (!sc.hasNextInt()) return;
+        int n = sc.nextInt();
+        int[] arr = new int[n];
+        for (int i = 0; i < n; i++) {
+            arr[i] = sc.nextInt();
+        }
+        int k = sc.hasNextInt() ? sc.nextInt() : 0;
+
+        // TODO: ${todoHint}
+    }
+}`;
+      case 'two_strings':
+        return `import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        if (!sc.hasNext()) return;
+        String s1 = sc.next();
+        String s2 = sc.hasNext() ? sc.next() : "";
+
+        // TODO: ${todoHint}
+    }
+}`;
+      case 'one_string':
+        return `import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        if (!sc.hasNext()) return;
+        String str = sc.next();
+
+        // TODO: ${todoHint}
+    }
+}`;
+      case 'two_ints':
+        return `import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        if (!sc.hasNextInt()) return;
+        int a = sc.nextInt();
+        int b = sc.nextInt();
+
+        // TODO: ${todoHint}
+    }
+}`;
+      case 'one_int':
+        return `import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        if (!sc.hasNextInt()) return;
+        int n = sc.nextInt();
+
+        // TODO: ${todoHint}
+    }
+}`;
+      case 'one_float':
+        return `import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        if (!sc.hasNextDouble()) return;
+        double r = sc.nextDouble();
+
+        // TODO: ${todoHint}
+    }
+}`;
+      default:
+        return STARTER_CODE_TEMPLATES.java;
+    }
+  }
+
   return STARTER_CODE_TEMPLATES[lang] || STARTER_CODE_TEMPLATES.c;
 }
 
@@ -2120,7 +2222,7 @@ function detectLanguageFromContext(
     return 'cpp';
   }
   if (
-    /\b(?:public\s+static\s+void\s+main|System\.out\.println|java\.util)\b/i.test(
+    /\b(?:public\s+static\s+void\s+main|System\.out\.println|java\.util|java\.io|BufferedReader|java\s+programs?|java-programs?|java_programs?|\.java)\b/i.test(
       combined
     )
   ) {
@@ -2364,8 +2466,10 @@ export function parseQuestionsFromText(
           if (rawL === 'c++' || rawL === 'cpp') programmingLanguage = 'cpp';
           else if (rawL === 'c#' || rawL === 'csharp')
             programmingLanguage = 'csharp';
-          else if (rawL === 'js') programmingLanguage = 'javascript';
-          else if (rawL === 'ts') programmingLanguage = 'typescript';
+          else if (rawL === 'jdk' || rawL === 'openjdk' || rawL === 'java')
+            programmingLanguage = 'java';
+          else if (rawL === 'js' || rawL === 'ts' || rawL === 'typescript')
+            programmingLanguage = 'javascript';
           else programmingLanguage = rawL as ProgrammingLanguage;
         }
       }

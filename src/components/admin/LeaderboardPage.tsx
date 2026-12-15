@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { examStore } from '../../services/examStore.ts';
+import { escapeCsvCell } from '../../utils/csvSafe.ts';
 
 type LeaderboardSortOrder =
   | 'score-desc'
@@ -87,13 +88,20 @@ export const LeaderboardPage: React.FC = () => {
     const header =
       'Rank,Student ID,Full Name,Examination,Score,Max Score,Percentage,Status,Violations\n';
     const rows = rankedAttempts
-      .map(
-        (a, idx) =>
-          `${meritRankById.get(a.id) ?? idx + 1},"${a.studentRegId}","${a.studentName}","${a.examTitle}",${
-            a.totalScore
-          },${a.maxScore},${a.percentage}%,"${a.passed ? 'PASS' : 'FAIL'}",${
-            a.violationCount
-          }`
+      .map((a, idx) =>
+        [
+          meritRankById.get(a.id) ?? idx + 1,
+          a.studentRegId,
+          a.studentName,
+          a.examTitle,
+          a.totalScore,
+          a.maxScore,
+          `${a.percentage}%`,
+          a.passed ? 'PASS' : 'FAIL',
+          a.violationCount,
+        ]
+          .map(escapeCsvCell)
+          .join(',')
       )
       .join('\n');
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });

@@ -6,6 +6,7 @@ import {
   getDeterministicQuestionOrder,
   evaluateProgrammingSubmission,
   applyLiveCompilerMetadata,
+  normalizeToNativeLanguage,
 } from '../utils/examLogic.ts';
 import { UiThemeId, resolveUiTheme } from '../utils/uiThemes.ts';
 import { loadFirebaseModule } from './firebaseLoader.ts';
@@ -480,6 +481,11 @@ export interface PlatformSettings {
   accentColor?: AccentColorTheme;
   uiTheme?: UiThemeId;
   collegeLogoUrl?: string;
+  privatePortalMode?: boolean;
+  hideWelcomePage?: boolean;
+  blockBotsAndSocialPreviews?: boolean;
+  enforceCountryRestriction?: boolean;
+  allowedCountries?: string[];
   enforceFullscreen: boolean;
   autoSubmitOnMaxViolations: boolean;
   maxViolationsAllowed: number;
@@ -985,8 +991,10 @@ export function mergeSharedPlatformState(
     .filter((q) => !isMojibakeQuestion(q.text))
     .map((q) => {
       if (q.type !== 'programming') return q;
-      const lang = (q.programmingLanguage || 'c') as ProgrammingLanguage;
-      const rawCode = q.starterCode || '';
+      const lang = normalizeToNativeLanguage(q.programmingLanguage || 'c');
+      const normalizedQ =
+        lang !== q.programmingLanguage ? { ...q, programmingLanguage: lang } : q;
+      const rawCode = normalizedQ.starterCode || '';
       const hasTodo = /TODO|Write your logic|Write your solution/i.test(rawCode);
       const isLeakedSolution =
         !hasTodo &&
@@ -995,12 +1003,12 @@ export function mergeSharedPlatformState(
         );
       if (!rawCode.trim() || isLeakedSolution) {
         return {
-          ...q,
+          ...normalizedQ,
           starterCode:
             STARTER_CODE_TEMPLATES[lang] || STARTER_CODE_TEMPLATES.c,
         };
       }
-      return q;
+      return normalizedQ;
     });
 
   // Auto-link students in matching sections to exams while preserving Admin's exam status (Draft vs Published)
@@ -1236,8 +1244,8 @@ function createInitialSeedState(): ExamStoreState {
       institutionName: 'Panimalar Engineering College',
       academicSession: '2025 - 2026 Academic Year',
       adminName: 'Administrator',
-      adminEmail: 'tarunkumarv2008@gmail.com',
-      contactPhone: '+91 9025846979',
+      adminEmail: '',
+      contactPhone: '',
       websiteUrl: 'https://panimalar.ac.in',
       institutionAddress:
         'Department of AI and Data Science, Panimalar Engineering College, Chennai',
@@ -1245,6 +1253,11 @@ function createInitialSeedState(): ExamStoreState {
       themeMode: 'light',
       accentColor: 'blue',
       collegeLogoUrl: '/assets/panimalar-crest.png',
+      privatePortalMode: true,
+      hideWelcomePage: false,
+      blockBotsAndSocialPreviews: true,
+      enforceCountryRestriction: false,
+      allowedCountries: ['IN'],
       enforceFullscreen: true,
       autoSubmitOnMaxViolations: true,
       maxViolationsAllowed: 3,
@@ -1382,11 +1395,15 @@ class ExamStore {
     error: null,
   };
 
+  private compilerCapabilitiesHydrated = false;
+
   constructor() {
     this.state = this.loadFromStorage();
     if (typeof window !== 'undefined') {
       this.initCrossDeviceSync();
-      void this.hydrateCompilerCapabilities();
+      if (this.state.isAuthenticated) {
+        void this.hydrateCompilerCapabilities();
+      }
     }
   }
 
@@ -1395,6 +1412,13 @@ class ExamStore {
   }
 
   private emitListeners() {
+    if (
+      typeof window !== 'undefined' &&
+      this.state.isAuthenticated &&
+      !this.compilerCapabilitiesHydrated
+    ) {
+      void this.hydrateCompilerCapabilities();
+    }
     for (const listener of this.listeners) {
       try {
         listener();
@@ -1413,20 +1437,27 @@ class ExamStore {
   }
 
   private async hydrateCompilerCapabilities() {
+    if (this.compilerCapabilitiesHydrated || !this.state.isAuthenticated) return;
+    this.compilerCapabilitiesHydrated = true;
     try {
       const resp = await fetch('/api/compilers', {
         method: 'GET',
-        headers: { 'X-Requested-With': 'ExamFlow-Client' },
+        credentials: 'include',
+        headers: this.getActiveAuthHeaders(false),
       });
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        this.compilerCapabilitiesHydrated = false;
+        return;
+      }
       const data = await resp.json();
       if (data?.ok && Array.isArray(data.compilers)) {
         const changed = applyLiveCompilerMetadata(data.compilers);
         if (changed) {
-          this.notify();
+          this.emitListeners();
         }
       }
     } catch {
+      this.compilerCapabilitiesHydrated = false;
       // Keep default C23/C++23 labels if server metadata endpoint is temporarily unreachable
     }
   }
@@ -1475,10 +1506,6 @@ class ExamStore {
 
   private hasActiveAdminAuth(): boolean {
     return Boolean(this.adminSessionToken || this.adminCookieAuthenticated);
-  }
-
-  private hasActiveFacultyAuth(): boolean {
-    return Boolean(this.facultySessionToken || this.facultyCookieAuthenticated);
   }
 
   private hasActiveStudentAuth(): boolean {
@@ -1959,6 +1986,8 @@ class ExamStore {
           return;
         }
         const selfId = this.state.currentUser.id;
+        const ownAttempts = shared.attempts.filter((a) => a.studentId === selfId);
+        const hasSubmittedAttempt = ownAttempts.some((a) => a.status !== 'in-progress');
         const apiRaw = await this.fetchApiWithRetry(
           '/api/state/sync',
           {
@@ -1968,7 +1997,7 @@ class ExamStore {
               role: 'student',
               state: {
                 students: shared.students.filter((s) => s.id === selfId),
-                attempts: shared.attempts.filter((a) => a.studentId === selfId),
+                attempts: ownAttempts,
                 violations: shared.violations.filter((v) => v.studentId === selfId),
                 retakeRequests: (shared.retakeRequests || []).filter(
                   (r) => r.studentId === selfId
@@ -1976,7 +2005,8 @@ class ExamStore {
               },
             }),
           },
-          2
+          2,
+          hasSubmittedAttempt ? 45000 : 15000
         ).catch(() => null);
 
         if (apiRaw && apiRaw.status === 401) {
@@ -2242,7 +2272,7 @@ class ExamStore {
     return {
       needsInitialSetup: false,
       smtpConfigured: false,
-      maskedRecoveryEmail: 'ta***@gmail.com',
+      maskedRecoveryEmail: 'Authorized Admin Email',
       cooldownSecondsRemaining: 0,
     };
   }
@@ -2292,7 +2322,7 @@ class ExamStore {
             data.user?.email ||
             data.email ||
             this.state.settings.adminEmail ||
-            'tarunkumarv2008@gmail.com',
+            '',
           role: 'admin',
         };
         this.state.currentUser = user;
@@ -2512,7 +2542,8 @@ class ExamStore {
   public async loginWithRemoteSync(
     identifier: string,
     password: string,
-    role: 'admin' | 'faculty' | 'student'
+    role: 'admin' | 'faculty' | 'student',
+    rememberMe: boolean = true
   ): Promise<{ success: boolean; error?: string; user?: UserProfile }> {
     if (role === 'admin') {
       const cleanId = identifier.trim();
@@ -2534,7 +2565,7 @@ class ExamStore {
               'Content-Type': 'application/json',
               'X-Requested-With': 'ExamFlow-Client',
             },
-            body: JSON.stringify({ identifier: cleanId, password: rawPass }),
+            body: JSON.stringify({ identifier: cleanId, password: rawPass, rememberMe }),
           },
           3
         );
@@ -2571,7 +2602,7 @@ class ExamStore {
       const user: UserProfile = {
         id: 'admin-1',
         name: this.state.settings.adminName || 'Administrator',
-        email: data.user?.email || this.state.settings.adminEmail || 'tarunkumarv2008@gmail.com',
+        email: data.user?.email || this.state.settings.adminEmail || '',
         role: 'admin',
       };
       this.state.currentUser = user;
@@ -2620,7 +2651,7 @@ class ExamStore {
               'Content-Type': 'application/json',
               'X-Requested-With': 'ExamFlow-Client',
             },
-            body: JSON.stringify({ identifier: cleanId, password: rawPass }),
+            body: JSON.stringify({ identifier: cleanId, password: rawPass, rememberMe }),
           },
           3
         );
@@ -2699,7 +2730,7 @@ class ExamStore {
             'Content-Type': 'application/json',
             'X-Requested-With': 'ExamFlow-Client',
           },
-          body: JSON.stringify({ identifier: cleanId, password: rawPass }),
+          body: JSON.stringify({ identifier: cleanId, password: rawPass, rememberMe }),
         },
         3
       );
@@ -4678,18 +4709,31 @@ class ExamStore {
         mcqScore += pts;
         updatedAnswers[q.id] = { ...ans, awardedMarks: pts };
       } else if (q.type === 'programming') {
-        const evalRes = evaluateProgrammingSubmission(
-          ans.codeText || '',
-          ans.codeLanguage || q.programmingLanguage || 'python',
-          q.testCases || [],
-          q.marks
-        );
-        codingScore += evalRes.awardedMarks;
-        updatedAnswers[q.id] = {
-          ...ans,
-          testCaseResults: evalRes.results,
-          awardedMarks: evalRes.awardedMarks,
-        };
+        const hasServerEvaluatedResults =
+          Array.isArray(ans.testCaseResults) &&
+          ans.testCaseResults.length > 0 &&
+          typeof ans.awardedMarks === 'number';
+        if (hasServerEvaluatedResults) {
+          const clampedMarks = Math.max(0, Math.min(q.marks, Number(ans.awardedMarks) || 0));
+          codingScore += clampedMarks;
+          updatedAnswers[q.id] = {
+            ...ans,
+            awardedMarks: clampedMarks,
+          };
+        } else {
+          const evalRes = evaluateProgrammingSubmission(
+            ans.codeText || '',
+            ans.codeLanguage || q.programmingLanguage || 'python',
+            q.testCases || [],
+            q.marks
+          );
+          codingScore += evalRes.awardedMarks;
+          updatedAnswers[q.id] = {
+            ...ans,
+            testCaseResults: evalRes.results,
+            awardedMarks: evalRes.awardedMarks,
+          };
+        }
       } else if (q.type === 'descriptive') {
         hasDescriptive = true;
         // Auto-provisional score heuristic if descriptive text has substantial length, still flagged for admin review
@@ -4781,7 +4825,7 @@ class ExamStore {
 
   /**
    * Compiles and runs source code on the server using the real native compiler
-   * (GCC for C, G++ for C++, Python 3, Node.js, TypeScript) against canonical test cases.
+   * (GCC for C, G++ for C++, Java, Python 3, Node.js, SQLite) against canonical test cases.
    */
   public async runCodeTestCases(params: {
     code: string;

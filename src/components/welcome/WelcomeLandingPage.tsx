@@ -14,6 +14,7 @@ import {
   Clock,
   FileText,
   Users,
+  Lock,
 } from 'lucide-react';
 import { examStore } from '../../services/examStore.ts';
 import { useThemeMode } from '../../utils/uiThemes.ts';
@@ -31,6 +32,7 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
   const { isDarkMode } = useThemeMode();
   const state = examStore.getState();
   const collegeLogoUrl = state.settings.collegeLogoUrl || '';
+  const isPrivatePortal = state.settings.privatePortalMode !== false;
 
   const enrolledStudentsCount =
     state.publicSummary?.enrolledStudentsCount ?? state.students.length;
@@ -52,7 +54,7 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
       icon: Code2,
       title: 'Multi-Format Question Papers',
       description:
-        'Combine MCQ, descriptive answers, and live programming tasks across C, C++, Python, JavaScript, TypeScript, and SQL in one timed exam.',
+        'Combine MCQ, descriptive answers, and live programming tasks across C, C++, Java, Python, JavaScript, and SQL in one timed exam.',
     },
     {
       icon: ShieldCheck,
@@ -64,7 +66,7 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
       icon: ClipboardCheck,
       title: 'Instant Grading & Review',
       description:
-        'Objective questions and coding test cases grade automatically while faculty finalize descriptive scripts inside the Evaluation Station.',
+        'Objective questions and coding test cases grade automatically while administrators finalize descriptive scripts inside the Evaluation Station.',
     },
     {
       icon: Award,
@@ -138,9 +140,17 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center relative z-10">
             {/* Left Column: Hero Copy, CTAs & Metrics */}
             <div className="lg:col-span-6 space-y-7">
-              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-violet-50 dark:bg-[#161543] border border-violet-200 dark:border-purple-400/35 text-xs font-bold text-violet-900 dark:text-slate-200">
-                <Zap className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-400" />
-                <span>Learn • Practice • Compete</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-violet-50 dark:bg-[#161543] border border-violet-200 dark:border-purple-400/35 text-xs font-bold text-violet-900 dark:text-slate-200">
+                  <Zap className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-400" />
+                  <span>Learn • Practice • Compete</span>
+                </div>
+                {isPrivatePortal && (
+                  <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-400/35 text-xs font-bold text-amber-900 dark:text-amber-200">
+                    <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
+                    <span>Private Institutional Portal · Authorized Access Only</span>
+                  </div>
+                )}
               </div>
 
               <h1 className="text-5xl sm:text-6xl lg:text-[68px] font-black tracking-tight leading-[1.03]">
@@ -153,8 +163,9 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
               </h1>
 
               <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-lg leading-relaxed">
-                Your ultimate platform for university examinations, coding competitions,
-                proctored evaluations, and verifiable achievement certificates.
+                {isPrivatePortal
+                  ? 'A private institutional examination portal for Panimalar Engineering College — restricted to authorized students, subject faculty, and administrators for proctored exams, live coding assessments, and verified certificates.'
+                  : 'Your ultimate platform for university examinations, coding competitions, proctored evaluations, and verifiable achievement certificates.'}
               </p>
 
               {/* Primary & Secondary Role Pill CTAs */}
@@ -186,10 +197,10 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
                   </div>
                   <div>
                     <div className="text-lg font-extrabold text-slate-900 dark:text-white font-mono tabular-nums leading-none">
-                      {enrolledStudentsCount}
+                      {isPrivatePortal ? 'Private' : enrolledStudentsCount}
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      Enrolled Students
+                      {isPrivatePortal ? 'Authorized Roster' : 'Enrolled Students'}
                     </div>
                   </div>
                 </div>
@@ -200,10 +211,10 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
                   </div>
                   <div>
                     <div className="text-lg font-extrabold text-slate-900 dark:text-white font-mono tabular-nums leading-none">
-                      {liveExamsCount}
+                      {isPrivatePortal ? 'Protected' : liveExamsCount}
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      Live Examinations
+                      {isPrivatePortal ? 'Proctored Exams' : 'Live Examinations'}
                     </div>
                   </div>
                 </div>
@@ -239,7 +250,7 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
                 />
 
                 {/* Top-Left Floating Live Sync Card */}
-                <div className="absolute -top-2 left-0 sm:left-2 w-40 rounded-2xl bg-white dark:bg-[#0D1333] border border-cyan-200 dark:border-cyan-400/35 p-3.5 shadow-lg shadow-slate-900/10 dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] z-20">
+                <div className="absolute -top-2 left-0 sm:left-2 w-32 sm:w-40 rounded-2xl bg-white dark:bg-[#0D1333] border border-cyan-200 dark:border-cyan-400/35 p-3 sm:p-3.5 shadow-lg shadow-slate-900/10 dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] z-20">
                   <div className="flex items-center justify-between text-[11px] font-bold mb-3">
                     <span className="text-cyan-800 dark:text-cyan-300">Live Sync</span>
                     <span className="text-cyan-600 dark:text-cyan-400">Active</span>
@@ -253,11 +264,11 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
                 </div>
 
                 {/* Top-Right Floating Merit Certified Card */}
-                <div className="absolute -top-2 right-0 sm:right-2 w-36 rounded-2xl bg-white dark:bg-[#141236] border border-amber-200 dark:border-amber-400/35 p-4 shadow-lg shadow-slate-900/10 dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] flex flex-col items-center justify-center gap-2 z-20">
-                  <div className="w-11 h-11 rounded-xl bg-amber-500 flex items-center justify-center shadow-[0_0_20px_rgba(245,158,11,0.45)]">
+                <div className="absolute -top-2 right-0 sm:right-2 w-28 sm:w-36 rounded-2xl bg-white dark:bg-[#141236] border border-amber-200 dark:border-amber-400/35 p-3 sm:p-4 shadow-lg shadow-slate-900/10 dark:shadow-[0_12px_32px_rgba(0,0,0,0.55)] flex flex-col items-center justify-center gap-2 z-20">
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-amber-500 flex items-center justify-center shadow-[0_0_20px_rgba(245,158,11,0.45)]">
                     <Trophy className="w-5 h-5 text-[#141236]" />
                   </div>
-                  <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                  <span className="text-[10px] sm:text-[11px] font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap">
                     Merit Certified
                   </span>
                 </div>
@@ -356,7 +367,7 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
                   Students access assigned exams, Hall Tickets, and certificates. Subject
-                  Faculty manage assigned subjects &amp; sections. Super Admins oversee the platform.
+                  Faculty review assigned subjects &amp; sections in read-only mode. Super Admins oversee the platform.
                 </p>
               </div>
             </div>

@@ -448,8 +448,8 @@ export async function fetchFirestoreSyncStateDetailed(): Promise<FirestoreFetchR
       return {
         status: 'permission-denied',
         errorMessage: email
-          ? `Google account "${email}" does not have Firestore Admin read access. Please sign in with tarunkumarv2008@gmail.com.`
-          : 'Google Admin sign-in (tarunkumarv2008@gmail.com) is required to read Firestore Cloud Backup.',
+          ? `Google account "${email}" does not have Firestore Admin read access. Please sign in with the authorized Administrator Google account.`
+          : 'Sign-in with the authorized Administrator Google account is required to read Firestore Cloud Backup.',
         email,
       };
     }
@@ -551,8 +551,8 @@ export async function pushFirestoreSyncStateDetailed(
         ok: false,
         reason: 'permission-denied',
         errorMessage: email
-          ? `Google account "${email}" cannot write to Firestore. Please sign in with tarunkumarv2008@gmail.com.`
-          : 'Google Admin sign-in (tarunkumarv2008@gmail.com) is required to write to Firestore.',
+          ? `Google account "${email}" cannot write to Firestore. Please sign in with the authorized Administrator Google account.`
+          : 'Sign-in with the authorized Administrator Google account is required to write to Firestore.',
         email,
       };
     }

@@ -29,12 +29,12 @@ import {
   UserProfile,
   examStore,
   Exam,
-  ALL_SECTIONS,
   normalizeSection,
   evaluateStudentExamRetakeState,
 } from '../../services/examStore.ts';
 import { downloadCertificateRecord } from '../../utils/certificateDownload.ts';
 import { HallTicketModal } from './HallTicketModal.tsx';
+import { sanitizeClientUrl } from '../../utils/csvSafe.ts';
 
 interface StudentDashboardProps {
   currentUser: UserProfile;
@@ -78,9 +78,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         s.studentId.toLowerCase() === currentUser.studentId.toLowerCase())
   );
 
-  // Editable Student Profile Form States (100% Live Student Data)
-  const [fullName, setFullName] = useState<string>(currentUser.name || '');
-  const [email, setEmail] = useState<string>(currentUser.email || '');
+  // Read-Only Admin-Managed Academic Identity Fields
+  const fullName = studentRecord?.name || currentUser.name || '';
+  const email = studentRecord?.email || currentUser.email || '';
+  const department =
+    studentRecord?.department ||
+    currentUser.department ||
+    'Computer Science & Engineering';
+  const year = studentRecord?.year || currentUser.year || 'Year 3';
+  const section = normalizeSection(
+    studentRecord?.section || currentUser.section || 'A'
+  );
+
+  // Editable Student Profile Form States (Server-Permitted Personal & Contact Fields)
   const [phone, setPhone] = useState<string>(
     currentUser.phone || studentRecord?.phone || ''
   );
@@ -89,17 +99,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   );
   const [gender, setGender] = useState<string>(
     currentUser.gender || studentRecord?.gender || ''
-  );
-  const [department, setDepartment] = useState<string>(
-    currentUser.department ||
-      studentRecord?.department ||
-      'Computer Science & Engineering'
-  );
-  const [year, setYear] = useState<string>(
-    currentUser.year || studentRecord?.year || 'Year 3'
-  );
-  const [section, setSection] = useState<string>(
-    normalizeSection(currentUser.section || studentRecord?.section || 'A')
   );
   const [cgpa, setCgpa] = useState<string>(
     currentUser.cgpa || studentRecord?.cgpa || ''
@@ -131,20 +130,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   // Keep profile form fields synced when switching students or after remote sync
   useEffect(() => {
-    setFullName(studentRecord?.name || currentUser.name || '');
-    setEmail(studentRecord?.email || currentUser.email || '');
     setPhone(studentRecord?.phone || currentUser.phone || '');
     setDateOfBirth(studentRecord?.dateOfBirth || currentUser.dateOfBirth || '');
     setGender(studentRecord?.gender || currentUser.gender || '');
-    setDepartment(
-      studentRecord?.department ||
-        currentUser.department ||
-        'Computer Science & Engineering'
-    );
-    setYear(studentRecord?.year || currentUser.year || 'Year 3');
-    setSection(
-      normalizeSection(studentRecord?.section || currentUser.section || 'A')
-    );
     setCgpa(studentRecord?.cgpa || currentUser.cgpa || '');
     setAddress(studentRecord?.address || currentUser.address || '');
     setCity(studentRecord?.city || currentUser.city || '');
@@ -237,27 +225,26 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
+    const safeLinkedin = sanitizeClientUrl(linkedinUrl);
+    const safeGithub = sanitizeClientUrl(githubUrl);
+    setLinkedinUrl(safeLinkedin);
+    setGithubUrl(safeGithub);
     examStore.updateStudentProfile(currentUser.id, {
-      name: fullName.trim() || currentUser.name,
-      email: email.trim() || currentUser.email,
       phone: phone.trim(),
       dateOfBirth,
       gender,
-      department: department.trim(),
-      year: year.trim(),
-      section: section.trim(),
       cgpa: cgpa.trim(),
       address: address.trim(),
       city: city.trim(),
       guardianName: guardianName.trim(),
       guardianPhone: guardianPhone.trim(),
-      linkedinUrl: linkedinUrl.trim(),
-      githubUrl: githubUrl.trim(),
+      linkedinUrl: safeLinkedin,
+      githubUrl: safeGithub,
       skills: skills.trim(),
       bio: bio.trim(),
     });
     setProfileSavedBanner(
-      'Your student profile and academic details have been saved!'
+      'Your contact details, skills, and bio have been saved!'
     );
   };
 
@@ -1014,14 +1001,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   htmlFor="stu-full-name"
                   className="block text-xs font-bold text-slate-700 mb-1"
                 >
-                  Full Legal Name
+                  Full Legal Name (Admin Managed)
                 </label>
                 <input
                   id="stu-full-name"
                   type="text"
+                  disabled
                   value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 cursor-not-allowed"
                 />
               </div>
 
@@ -1030,14 +1017,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   htmlFor="stu-reg-id"
                   className="block text-xs font-bold text-slate-700 mb-1"
                 >
-                  Registration / Roll Number
+                  Registration / Roll Number (Admin Managed)
                 </label>
                 <input
                   id="stu-reg-id"
                   type="text"
                   disabled
                   value={currentUser.studentId || 'STU-2026-001'}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono text-slate-500"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono text-slate-500 cursor-not-allowed"
                 />
               </div>
 
@@ -1046,14 +1033,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   htmlFor="stu-email"
                   className="block text-xs font-bold text-slate-700 mb-1"
                 >
-                  Institutional Email Address
+                  Institutional Email Address (Admin Managed)
                 </label>
                 <input
                   id="stu-email"
                   type="email"
+                  disabled
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 cursor-not-allowed"
                 />
               </div>
 
@@ -1127,14 +1114,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   htmlFor="stu-department"
                   className="block text-xs font-bold text-slate-700 mb-1"
                 >
-                  Academic Department / Major
+                  Academic Department / Major (Admin Managed)
                 </label>
                 <input
                   id="stu-department"
                   type="text"
+                  disabled
                   value={department}
-                  onChange={(e) => setDepartment(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 cursor-not-allowed"
                 />
               </div>
 
@@ -1143,19 +1130,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   htmlFor="stu-year"
                   className="block text-xs font-bold text-slate-700 mb-1"
                 >
-                  Current Study Year
+                  Current Study Year (Admin Managed)
                 </label>
-                <select
+                <input
                   id="stu-year"
+                  type="text"
+                  disabled
                   value={year}
-                  onChange={(e) => setYear(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900"
-                >
-                  <option value="Year 1">Year 1</option>
-                  <option value="Year 2">Year 2</option>
-                  <option value="Year 3">Year 3</option>
-                  <option value="Year 4">Year 4</option>
-                </select>
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 cursor-not-allowed"
+                />
               </div>
 
               <div>
@@ -1180,20 +1163,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   htmlFor="stu-section"
                   className="block text-xs font-bold text-slate-700 mb-1"
                 >
-                  Assigned Section (A – L)
+                  Assigned Section (Admin Managed)
                 </label>
-                <select
+                <input
                   id="stu-section"
-                  value={section}
-                  onChange={(e) => setSection(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-900"
-                >
-                  {ALL_SECTIONS.map((sec) => (
-                    <option key={sec} value={sec}>
-                      {sec}
-                    </option>
-                  ))}
-                </select>
+                  type="text"
+                  disabled
+                  value={`Section ${section}`}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-500 cursor-not-allowed"
+                />
               </div>
 
               <div className="sm:col-span-3">
@@ -2043,6 +2021,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             );
           })}
+          {assignedExams.length === 0 && (
+            <div className="md:col-span-2 bg-white dark:bg-[#101432] rounded-2xl border border-slate-200/80 dark:border-purple-500/20 p-10 text-center space-y-2.5">
+              <BookOpen className="w-8 h-8 text-blue-500 dark:text-purple-400 mx-auto" />
+              <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                No examinations assigned to your section yet
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                Once your institution publishes an assessment for Section{' '}
+                {normalizeSection(currentUser.section || 'A')}, it will appear here with your schedule and launch button.
+              </p>
+            </div>
+          )}
         </div>
       </div>
 

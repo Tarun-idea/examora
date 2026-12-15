@@ -14,6 +14,7 @@ import {
   evaluateStudentExamRetakeState,
 } from '../../services/examStore.ts';
 import { classifyViolationRisk } from '../../utils/examLogic.ts';
+import { escapeCsvCell } from '../../utils/csvSafe.ts';
 
 export const ViolationMonitoring: React.FC = () => {
   const state = examStore.getState();
@@ -22,6 +23,7 @@ export const ViolationMonitoring: React.FC = () => {
   const [examFilter, setExamFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
 
   const tabSwitches = state.violations.filter(
     (v) => v.type === 'Tab Switching'
@@ -51,15 +53,21 @@ export const ViolationMonitoring: React.FC = () => {
     return matchesExam && matchesType && matchesSearch;
   });
 
-  const escapeCsv = (val?: string) => `"${String(val || '').replace(/"/g, '""')}"`;
-
   const handleExportViolationsCsv = () => {
     const header =
       'Timestamp,Student,Student ID,Examination,Violation Type,Details\n';
     const rows = filteredViolations
-      .map(
-        (v) =>
-          `${escapeCsv(v.timestamp)},${escapeCsv(v.studentName)},${escapeCsv(v.studentRegId)},${escapeCsv(v.examTitle)},${escapeCsv(v.type)},${escapeCsv(v.details)}`
+      .map((v) =>
+        [
+          v.timestamp,
+          v.studentName,
+          v.studentRegId,
+          v.examTitle,
+          v.type,
+          v.details,
+        ]
+          .map(escapeCsvCell)
+          .join(',')
       )
       .join('\n');
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
@@ -76,6 +84,7 @@ export const ViolationMonitoring: React.FC = () => {
 
   const handleClearAllViolations = () => {
     examStore.clearAllViolations();
+    setConfirmClearAll(false);
     setBannerMessage('Cleared all recorded proctoring violation logs.');
   };
 
@@ -123,14 +132,36 @@ export const ViolationMonitoring: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2.5">
           {!isFaculty && state.violations.length > 0 && (
-            <button
-              type="button"
-              onClick={handleClearAllViolations}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/20 dark:hover:bg-rose-500/35 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 dark:hover:text-white text-xs font-bold transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-              Clear All
-            </button>
+            confirmClearAll ? (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-500/40 text-xs">
+                <span className="font-bold text-rose-800 dark:text-rose-200">
+                  Clear all logs?
+                </span>
+                <button
+                  type="button"
+                  onClick={handleClearAllViolations}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold transition-colors cursor-pointer"
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAll(false)}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearAll(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/20 dark:hover:bg-rose-500/35 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 dark:hover:text-white text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                Clear All
+              </button>
+            )
           )}
 
           <button

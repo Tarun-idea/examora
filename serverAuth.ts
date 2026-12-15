@@ -1222,6 +1222,7 @@ export class ServerAdminAuthService {
     id: string;
     studentId: string;
     email: string;
+    sessionVersion?: number;
   }): string {
     const now = Date.now();
     const sid = crypto.randomBytes(16).toString('hex');
@@ -1231,6 +1232,7 @@ export class ServerAdminAuthService {
       id: String(student.id || '').trim(),
       studentId: String(student.studentId || '').trim(),
       email: String(student.email || '').trim(),
+      sessionVersion: Math.max(1, Number(student.sessionVersion || 1)),
       iat: now,
       exp: now + SESSION_TTL_MS,
     };
@@ -1284,6 +1286,7 @@ export class ServerAdminAuthService {
         id: parsed.id,
         studentId: parsed.studentId,
         email: String(parsed.email || ''),
+        sessionVersion: Math.max(1, Number(parsed.sessionVersion || 1)),
         createdAt: Number(parsed.iat || Date.now()),
         expiresAt: parsed.exp,
       };
@@ -1405,6 +1408,7 @@ export interface StudentSession {
   id: string;
   studentId: string;
   email: string;
+  sessionVersion: number;
   createdAt: number;
   expiresAt: number;
 }

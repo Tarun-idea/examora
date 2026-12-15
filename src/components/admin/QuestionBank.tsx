@@ -18,6 +18,7 @@ import {
   Monitor,
   Send,
   Sparkles,
+  Search,
 } from 'lucide-react';
 import { examStore, Question, QuestionType } from '../../services/examStore.ts';
 import {
@@ -57,6 +58,11 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [questionSearch, setQuestionSearch] = useState<string>('');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | QuestionType>('ALL');
+  const [confirmDeleteQuestionId, setConfirmDeleteQuestionId] = useState<
+    string | null
+  >(null);
 
   // Question builder state
   const [builderExamId, setBuilderExamId] = useState<string>(
@@ -85,7 +91,7 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
   );
   const [sampleRubric, setSampleRubric] = useState<string>('');
 
-  // Programming (Supports Python, C, C++, Java, JS, TS, C#, Go, Rust, SQL)
+  // Programming (Supports C, C++, Java, Python 3, JavaScript, SQL)
   const [progLang, setProgLang] = useState<ProgrammingLanguage>('python');
   const [starterCode, setStarterCode] = useState<string>(
     STARTER_CODE_TEMPLATES.python
@@ -402,9 +408,26 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
     setShowAddForm(false);
   };
 
-  const filteredQuestions = state.questions.filter((q) =>
+  const examScopedQuestions = state.questions.filter((q) =>
     selectedExamId === 'ALL' ? true : q.examId === selectedExamId
   );
+
+  const normalizedSearch = questionSearch.trim().toLowerCase();
+  const filteredQuestions = examScopedQuestions.filter((q) => {
+    if (typeFilter !== 'ALL' && q.type !== typeFilter) return false;
+    if (!normalizedSearch) return true;
+    const inText = q.text.toLowerCase().includes(normalizedSearch);
+    const inExplanation = (q.explanation || '')
+      .toLowerCase()
+      .includes(normalizedSearch);
+    const inOptions = (q.options || []).some((o) =>
+      o.text.toLowerCase().includes(normalizedSearch)
+    );
+    return inText || inExplanation || inOptions;
+  });
+
+  const hasActiveFilters =
+    typeFilter !== 'ALL' || normalizedSearch.length > 0;
 
   const activePreviewExam =
     state.exams.find((e) => e.id === selectedExamId) || state.exams[0];
@@ -498,112 +521,194 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
       )}
 
       {/* Filter Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <label
-            htmlFor="qb-exam-filter"
-            className="text-xs font-bold text-slate-600 whitespace-nowrap"
-          >
-            Filter by Examination:
-          </label>
-          <select
-            id="qb-exam-filter"
-            value={selectedExamId}
-            onChange={(e) => {
-              setSelectedExamId(e.target.value);
-              if (e.target.value !== 'ALL') {
-                setBuilderExamId(e.target.value);
-              }
-            }}
-            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-600"
-          >
-            <option value="ALL">
-              All Examinations ({state.questions.length})
-            </option>
-            {state.exams.map((ex) => (
-              <option key={ex.id} value={ex.id}>
-                {ex.title} (
-                {state.questions.filter((q) => q.examId === ex.id).length} items) —{' '}
-                {ex.status === 'Draft'
-                  ? 'Draft (Hidden from Students)'
-                  : `${ex.status} (Visible to Students)`}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <label
+              htmlFor="qb-exam-filter"
+              className="text-xs font-bold text-slate-600 whitespace-nowrap"
+            >
+              Filter by Examination:
+            </label>
+            <select
+              id="qb-exam-filter"
+              value={selectedExamId}
+              onChange={(e) => {
+                setSelectedExamId(e.target.value);
+                setConfirmDeleteQuestionId(null);
+                if (e.target.value !== 'ALL') {
+                  setBuilderExamId(e.target.value);
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-600"
+            >
+              <option value="ALL">
+                All Examinations ({state.questions.length})
               </option>
-            ))}
-          </select>
+              {state.exams.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.title} (
+                  {state.questions.filter((q) => q.examId === ex.id).length} items) —{' '}
+                  {ex.status === 'Draft'
+                    ? 'Draft (Hidden from Students)'
+                    : `${ex.status} (Visible to Students)`}
+                </option>
+              ))}
+            </select>
 
-          {activePreviewExam && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
-                  activePreviewExam.status === 'Draft'
-                    ? 'bg-amber-50 border-amber-300 text-amber-800'
-                    : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                }`}
-              >
-                {activePreviewExam.status === 'Draft'
-                  ? 'Draft · Hidden from Student Login'
-                  : 'Published · Live in Student Login'}
-              </span>
+            {activePreviewExam && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                    activePreviewExam.status === 'Draft'
+                      ? 'bg-amber-50 border-amber-300 text-amber-800'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  }`}
+                >
+                  {activePreviewExam.status === 'Draft'
+                    ? 'Draft · Hidden from Student Login'
+                    : 'Published · Live in Student Login'}
+                </span>
 
-              <button
-                type="button"
-                onClick={() => setPreviewPaperMode('paper')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5 text-blue-600" />
-                Printable Paper (PDF)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewPaperMode('student-view')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-xs font-bold text-purple-700 cursor-pointer"
-              >
-                <Monitor className="w-3.5 h-3.5 text-purple-600" />
-                What Displays After Publish
-              </button>
-              {!isFaculty &&
-                (activePreviewExam.status === 'Draft' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      examStore.updateExam(activePreviewExam.id, {
-                        status: 'Published',
-                      });
-                      setStatusBanner({
-                        type: 'success',
-                        text: `Published "${activePreviewExam.title}"! It is now visible in Student Login.`,
-                      });
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    Publish Exam to Students
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      examStore.updateExam(activePreviewExam.id, {
-                        status: 'Draft',
-                      });
-                      setStatusBanner({
-                        type: 'success',
-                        text: `Moved "${activePreviewExam.title}" to Draft mode — it is now hidden from Student Login.`,
-                      });
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
-                  >
-                    Set as Draft (Hide from Students)
-                  </button>
-                ))}
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewPaperMode('paper')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-blue-600" />
+                  Printable Paper (PDF)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPaperMode('student-view')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-xs font-bold text-purple-700 cursor-pointer"
+                >
+                  <Monitor className="w-3.5 h-3.5 text-purple-600" />
+                  What Displays After Publish
+                </button>
+                {!isFaculty &&
+                  (activePreviewExam.status === 'Draft' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        examStore.updateExam(activePreviewExam.id, {
+                          status: 'Published',
+                        });
+                        setStatusBanner({
+                          type: 'success',
+                          text: `Published "${activePreviewExam.title}"! It is now visible in Student Login.`,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      Publish Exam to Students
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        examStore.updateExam(activePreviewExam.id, {
+                          status: 'Draft',
+                        });
+                        setStatusBanner({
+                          type: 'success',
+                          text: `Moved "${activePreviewExam.title}" to Draft mode — it is now hidden from Student Login.`,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      Set as Draft (Hide from Students)
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          <div className="text-xs text-slate-500 shrink-0">
+            Note: All questions in an exam are{' '}
+            <strong className="text-slate-800">randomly shuffled</strong>{' '}
+            independently for each student attempt.
+          </div>
         </div>
 
-        <div className="text-xs text-slate-500">
-          Note: All questions in an exam are{' '}
-          <strong className="text-slate-800">randomly shuffled</strong>{' '}
-          independently for each student attempt.
+        {/* Search & Question Type Filter Row */}
+        <div className="pt-3 border-t border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={questionSearch}
+              onChange={(e) => setQuestionSearch(e.target.value)}
+              placeholder="Search question prompt, options, or explanation..."
+              aria-label="Search questions"
+              className="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white"
+            />
+            {questionSearch && (
+              <button
+                type="button"
+                onClick={() => setQuestionSearch('')}
+                aria-label="Clear question search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                {
+                  id: 'ALL',
+                  label: 'All',
+                  count: examScopedQuestions.length,
+                },
+                {
+                  id: 'mcq',
+                  label: 'MCQ',
+                  count: examScopedQuestions.filter((q) => q.type === 'mcq').length,
+                },
+                {
+                  id: 'descriptive',
+                  label: 'Descriptive',
+                  count: examScopedQuestions.filter(
+                    (q) => q.type === 'descriptive'
+                  ).length,
+                },
+                {
+                  id: 'programming',
+                  label: 'Coding',
+                  count: examScopedQuestions.filter(
+                    (q) => q.type === 'programming'
+                  ).length,
+                },
+              ] as const
+            ).map((opt) => {
+              const active = typeFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTypeFilter(opt.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}{' '}
+                  <span
+                    className={`font-mono text-[11px] ${
+                      active ? 'text-blue-100' : 'text-slate-400'
+                    }`}
+                  >
+                    ({opt.count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -832,7 +937,7 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
                     Fixed Exam Programming Language (Locked for Students)
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    Students will only see and compile code in this exact language (Real native compilers: C, C++, Python 3, JS, TS, SQL)
+                    Students will only see and compile code in this exact language (Supported compilers: C, C++, Java, Python 3, JS, SQL)
                   </span>
                 </div>
 
@@ -1197,29 +1302,51 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
 
                 {!isFaculty && (
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      aria-label={`Edit question ${index + 1}`}
-                      onClick={() => openEditQuestionBuilder(q)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition-colors cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete question ${index + 1}`}
-                      onClick={() => {
-                        examStore.deleteQuestion(q.id);
-                        setStatusBanner({
-                          type: 'success',
-                          text: `Deleted question Q${index + 1} from question bank.`,
-                        });
-                      }}
-                      className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {confirmDeleteQuestionId === q.id ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            examStore.deleteQuestion(q.id);
+                            setConfirmDeleteQuestionId(null);
+                            setStatusBanner({
+                              type: 'success',
+                              text: `Deleted question Q${index + 1} from question bank.`,
+                            });
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteQuestionId(null)}
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={`Edit question ${index + 1}`}
+                          onClick={() => openEditQuestionBuilder(q)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete question ${index + 1}`}
+                          onClick={() => setConfirmDeleteQuestionId(q.id)}
+                          className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -1343,37 +1470,63 @@ export const QuestionBank: React.FC<QuestionBankProps> = ({ initialExamId }) => 
 
         {filteredQuestions.length === 0 && (
           <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center space-y-4">
-            <div className="text-sm font-extrabold text-slate-900">
-              No questions authored for this examination yet
-            </div>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              {isFaculty ? (
-                'Questions added by Administrators for your assigned subjects will appear here for read-only review.'
-              ) : (
-                <>
-                  Import an entire question paper from a <strong>PDF, CSV, TXT, or JSON</strong> file, or click <strong>Add First Question</strong> to author items manually.
-                </>
-              )}
-            </p>
-            {!isFaculty && (
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowImportModal(true)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold shadow-md shadow-purple-600/20 transition-colors cursor-pointer"
-                >
-                  <Upload className="w-4 h-4" />
-                  Import Question Paper (PDF / CSV / JSON)
-                </button>
-                <button
-                  type="button"
-                  onClick={openNewQuestionBuilder}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-colors cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add First Question
-                </button>
-              </div>
+            {hasActiveFilters && examScopedQuestions.length > 0 ? (
+              <>
+                <div className="text-sm font-extrabold text-slate-900">
+                  No questions match your search or type filter
+                </div>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Try clearing your search keyword or switching back to all question types.
+                </p>
+                <div className="flex items-center justify-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuestionSearch('');
+                      setTypeFilter('ALL');
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Clear Filters
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-sm font-extrabold text-slate-900">
+                  No questions authored for this examination yet
+                </div>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  {isFaculty ? (
+                    'Questions added by Administrators for your assigned subjects will appear here for read-only review.'
+                  ) : (
+                    <>
+                      Import an entire question paper from a <strong>PDF, CSV, TXT, or JSON</strong> file, or click <strong>Add First Question</strong> to author items manually.
+                    </>
+                  )}
+                </p>
+                {!isFaculty && (
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowImportModal(true)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold shadow-md shadow-purple-600/20 transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4" />
+                      Import Question Paper (PDF / CSV / JSON)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openNewQuestionBuilder}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Add First Question
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

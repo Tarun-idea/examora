@@ -281,6 +281,8 @@ export function App() {
   const isAdmin = currentUser.role === 'admin';
   const isFaculty = currentUser.role === 'faculty';
   const isStaff = isAdmin || isFaculty;
+  const isPrivatePortal = storeState.settings.privatePortalMode !== false;
+  const hideWelcomePage = Boolean(storeState.settings.hideWelcomePage);
 
   // =========================================================
   // STAGE 1 & STAGE 2: UNAUTHENTICATED WORKFLOW
@@ -297,7 +299,7 @@ export function App() {
       );
     }
 
-    if (showWelcomePage) {
+    if (!hideWelcomePage && showWelcomePage) {
       return (
         <PageErrorBoundary resetKey="welcome">
           <WelcomeLandingPage
@@ -314,6 +316,8 @@ export function App() {
       <PageErrorBoundary resetKey={`auth-${authInitialRole}`}>
         <AuthPage
           initialRole={authInitialRole}
+          isPrivatePortal={isPrivatePortal}
+          canReturnToWelcome={!hideWelcomePage}
           onBackToWelcome={() => setShowWelcomePage(true)}
           onSuccess={(role) => {
             const freshState = examStore.getState();
@@ -371,6 +375,14 @@ export function App() {
           setCurrentTab(tab);
           setOpenCreateExamInit(false);
           setViewingResultAttemptId(null);
+        }}
+        onOpenExamQuestions={(examId) => {
+          setSelectedQuestionExamId(examId);
+          setOpenCreateExamInit(false);
+          setCurrentTab('admin-questions');
+        }}
+        onOpenStudentResult={(attemptId) => {
+          setViewingResultAttemptId(attemptId);
         }}
         onLogout={() => {
           setActiveExamSessionId(null);

@@ -55,6 +55,8 @@ function suggestCorrectedEmail(rawEmail: string): string | null {
 
 interface AuthPageProps {
   initialRole?: 'admin' | 'faculty' | 'student';
+  isPrivatePortal?: boolean;
+  canReturnToWelcome?: boolean;
   onBackToWelcome: () => void;
   onSuccess: (role: 'admin' | 'faculty' | 'student') => void;
   isDarkMode?: boolean;
@@ -63,6 +65,8 @@ interface AuthPageProps {
 
 export const AuthPage: React.FC<AuthPageProps> = ({
   initialRole = 'admin',
+  isPrivatePortal = true,
+  canReturnToWelcome = true,
   onBackToWelcome,
   onSuccess,
 }) => {
@@ -70,8 +74,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const state = examStore.getState();
   const collegeLogoUrl = state.settings.collegeLogoUrl || '';
   const institutionName = state.settings.institutionName;
-  const activeSettingsAdminEmail =
-    state.settings.adminEmail || 'tarunkumarv2008@gmail.com';
+  const activeSettingsAdminEmail = state.settings.adminEmail || '';
 
   const [role, setRole] = useState<'admin' | 'faculty' | 'student'>(initialRole);
   const [identifier, setIdentifier] = useState<string>('');
@@ -84,7 +87,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   // Server Admin Auth Status (first-run setup detection + SMTP availability)
   const [needsInitialSetup, setNeedsInitialSetup] = useState<boolean>(false);
   const [smtpConfigured, setSmtpConfigured] = useState<boolean>(false);
-  const [maskedAdminEmail, setMaskedAdminEmail] = useState<string>('ta***@gmail.com');
+  const [maskedAdminEmail, setMaskedAdminEmail] = useState<string>('Authorized Admin Email');
 
   // First-Run Initial Admin Setup state
   const [setupEmail, setSetupEmail] = useState<string>(activeSettingsAdminEmail);
@@ -231,7 +234,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
     setIsSubmitting(true);
     try {
-      const res = await examStore.loginWithRemoteSync(identifier, password, role);
+      const res = await examStore.loginWithRemoteSync(identifier, password, role, rememberMe);
       if (!res.success) {
         setError(res.error || 'Authentication failed.');
         return;
@@ -443,21 +446,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <ThemeModeToggle className="lg:hidden rounded-full" />
           </div>
 
-          <div>
-            <button
-              type="button"
-              onClick={onBackToWelcome}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#161948] dark:hover:bg-[#1E225E] border border-[#E4E1DA] dark:border-purple-400/35 text-xs font-bold text-slate-700 dark:text-slate-100 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Welcome Page
-            </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {canReturnToWelcome && (
+              <button
+                type="button"
+                onClick={onBackToWelcome}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#161948] dark:hover:bg-[#1E225E] border border-[#E4E1DA] dark:border-purple-400/35 text-xs font-bold text-slate-700 dark:text-slate-100 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Welcome Page
+              </button>
+            )}
+            {isPrivatePortal && (
+              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-400/35 text-xs font-bold text-amber-900 dark:text-amber-200">
+                <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0" />
+                <span>Private Institutional Portal · Authorized Access Only</span>
+              </div>
+            )}
           </div>
 
           <div className="border-t border-[#E4E1DA] dark:border-purple-500/20 pt-8 space-y-6">
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-violet-50 dark:bg-[#18164A] border border-violet-200 dark:border-purple-400/35 text-xs font-bold text-violet-900 dark:text-slate-200">
               <Zap className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-400" />
-              <span>Learn • Practice • Compete</span>
+              <span>Private Examination Portal</span>
             </div>
 
             <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-black tracking-tight leading-[1.05]">
@@ -470,8 +481,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </h1>
 
             <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md leading-relaxed">
-              Conduct high-integrity university examinations, coding competitions,
-              and real-time evaluations in one unified platform.
+              This is a private institutional examination portal for{' '}
+              <strong className="text-slate-900 dark:text-white">
+                {institutionName}
+              </strong>{' '}
+              used to conduct proctored online exams, live coding assessments, and academic
+              evaluations.
             </p>
 
             <div className="space-y-3.5 pt-2">
@@ -502,11 +517,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <ShieldCheck className="w-4 h-4 text-cyan-700 dark:text-cyan-400 shrink-0 mt-0.5" />
             <span>
               <strong className="text-slate-900 dark:text-white font-bold">
-                Role-Restricted Authentication:
+                Private &amp; Restricted System:
               </strong>{' '}
-              Super Admins manage platform-wide settings, exams, and evaluations. Subject
-              Faculty have view-only access to their assigned subjects and sections. Students
-              sign in with their registered Student ID.
+              Public search indexing, social media link previews, and unauthenticated data access
+              are disabled. Only authorized Super Admins, Subject Faculty (view-only), and
+              registered Students with valid institutional credentials may sign in.
             </span>
           </div>
         </div>
@@ -519,10 +534,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         </div>
 
         <div className="flex-1 flex flex-col items-center justify-center">
-          <div className="w-full max-w-md bg-white dark:bg-transparent border border-[#E4E1DA] dark:border-transparent rounded-3xl p-6 sm:p-8 dark:p-0 shadow-sm dark:shadow-none">
+          <div className="w-full max-w-md -mb-[4px] mr-[3px] bg-white dark:bg-transparent border border-[#E4E1DA] dark:border-transparent rounded-3xl p-6 sm:p-8 dark:p-0 shadow-sm dark:shadow-none">
             {/* Centered Icon + Heading */}
             <div className="flex flex-col items-center text-center mb-7">
-              <div className="w-14 h-14 rounded-2xl bg-violet-50 dark:bg-[#181442] border border-violet-200 dark:border-purple-400/40 shadow-sm dark:shadow-[0_0_24px_rgba(124,58,237,0.35)] flex items-center justify-center text-violet-700 dark:text-purple-300 mb-4">
+              <div className="w-14 h-14 rounded-2xl bg-violet-50 dark:bg-[#181442] border border-violet-200 dark:border-purple-400/40 shadow-sm dark:shadow-[0_0_24px_rgba(124,58,237,0.35)] flex items-center justify-center text-violet-700 dark:text-purple-300 mt-[20px] mb-[10px]">
                 <GraduationCap className="w-7 h-7" />
               </div>
               <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
@@ -544,7 +559,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </div>
 
             {/* 3-Role Segmented Switcher */}
-            <div className="grid grid-cols-3 gap-1.5 p-1.5 bg-[#F3F1EC] dark:bg-[#0D102D] rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30">
+            <div className="w-[430.222px] max-w-[calc(100%-10px)] ml-[10px] grid grid-cols-3 gap-1.5 p-1.5 bg-[#F3F1EC] dark:bg-[#0D102D] rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30">
               <button
                 type="button"
                 onClick={() => handleRoleSwitch('admin')}
@@ -659,7 +674,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         required
                         value={setupEmail}
                         onChange={(e) => setSetupEmail(e.target.value)}
-                        placeholder="tarunkumarv2008@gmail.com"
+                        placeholder="admin@institution.edu"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none"
                       />
                     </div>
@@ -719,7 +734,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <div>
                       <label
                         htmlFor="auth-identifier"
-                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        className="block ml-[10px] text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                       >
                         {role === 'admin'
                           ? 'Admin Username or Email'
@@ -728,7 +743,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           : 'Student ID or Email'}
                       </label>
                       <div className="relative">
-                        <Mail className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Mail className="w-4 h-4 ml-[10px] pl-0 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
                           id="auth-identifier"
                           type="text"
@@ -745,7 +760,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                               : 'Enter your registered Student ID'
                           }
                           autoComplete="username"
-                          className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
+                          className="w-[430.222px] max-w-[calc(100%-10px)] mt-0 ml-[10px] pl-10 pr-4 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
                         />
                       </div>
                     </div>
@@ -753,7 +768,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <div>
                       <label
                         htmlFor="auth-password"
-                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        className="block ml-[10px] text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                       >
                         {role === 'admin'
                           ? 'Password'
@@ -762,7 +777,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           : 'Password (or Student ID)'}
                       </label>
                       <div className="relative">
-                        <Lock className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Lock className="w-4 h-4 mt-0 ml-[10px] text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
                           id="auth-password"
                           type={showPassword ? 'text' : 'password'}
@@ -779,7 +794,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                               : 'Enter your assigned Student password'
                           }
                           autoComplete="current-password"
-                          className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
+                          className="w-[430.222px] max-w-[calc(100%-10px)] ml-[10px] pl-10 pr-10 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
                         />
                         <button
                           type="button"
@@ -797,7 +812,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between text-xs pt-0.5">
-                      <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium cursor-pointer">
+                      <label className="ml-[10px] inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium cursor-pointer">
                         <input
                           type="checkbox"
                           checked={rememberMe}
@@ -810,7 +825,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         <button
                           type="button"
                           onClick={handleOpenForgot}
-                          className="font-semibold text-violet-700 dark:text-sky-400 hover:text-violet-600 dark:hover:text-sky-300 cursor-pointer"
+                          className="ml-[10px] mr-[10px] font-semibold text-violet-700 dark:text-sky-400 hover:text-violet-600 dark:hover:text-sky-300 cursor-pointer"
                         >
                           Forgot Password?
                         </button>
@@ -828,7 +843,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <button
                       type="submit"
                       disabled={isSubmitting}
-                      className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20 dark:shadow-[0_0_24px_-3px_rgba(124,58,237,0.65)] transition-all cursor-pointer"
+                      className="w-[430.222px] max-w-[calc(100%-10px)] ml-[10px] py-3.5 px-6 pl-[24px] rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20 dark:shadow-[0_0_24px_-3px_rgba(124,58,237,0.65)] transition-all cursor-pointer"
                     >
                       <LogIn className="w-4 h-4" />
                       {isSubmitting ? 'Verifying & Signing In...' : 'Login'}
@@ -1042,9 +1057,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   </form>
                 )}
 
-                <div className="mt-7 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-purple-400 shrink-0" />
-                  <span>Your data is safe and secure with ExamFlow</span>
+                <div className="mt-[33px] h-[20px] flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-purple-400 shrink-0 [&>path:first-of-type]:-mt-[9px] [&>path:first-of-type]:ml-[7px] [&>path:first-of-type]:-mr-[5px] [&>path:first-of-type]:-mb-[8px] [&>path:first-of-type]:pl-[3px] [&>path:first-of-type]:w-auto" />
+                  <span className="ml-[1px] mt-0">Your data is safe and secure with ExamFlow</span>
                 </div>
           </div>
         </div>

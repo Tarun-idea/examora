@@ -21,6 +21,12 @@ import {
   runCodeAgainstTestCases,
   runCodeWithCustomInput,
 } from './serverCodeRunner.ts';
+import {
+  checkBlockedBotUserAgent,
+  evaluateCountryAccess,
+  isSocialMediaReferrer,
+  normalizeCountryCodeList,
+} from './serverPrivacy.ts';
 import type { ProgrammingLanguage } from './src/utils/examLogic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -422,28 +428,47 @@ function sanitizeServerStateCollections(stateObj: Record<string, any>): Record<s
           !isCorruptedMojibakeText(q.text)
       )
       .map((q: any) => {
-        if (q.type === 'programming' && typeof q.starterCode === 'string') {
-          const code = q.starterCode.trim();
-          const hasTodo = /\bTODO\b/i.test(code);
-          const hasSolutionOutput =
-            /\b(printf|puts|putchar|cout|print|System\.out\.print|Console\.Write|console\.log|fmt\.Print|println!)\b/.test(
-              code
-            );
-          if (!hasTodo && hasSolutionOutput) {
-            const lang = String(q.programmingLanguage || 'c').toLowerCase();
-            const fallbackStarter =
-              lang === 'python'
-                ? "# Write your Python solution below\n\ndef solve():\n    # TODO: Implement logic and print the required output\n    pass\n\nif __name__ == '__main__':\n    solve()"
-                : lang === 'cpp'
-                ? '#include <iostream>\nusing namespace std;\n\nint main() {\n    // TODO: Read input from cin, implement your solution, and print output\n    return 0;\n}'
-                : lang === 'java'
-                ? 'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // TODO: Read input, implement your solution, and print output\n    }\n}'
-                : '#include <stdio.h>\n\nint main() {\n    // TODO: Read input using scanf, implement your solution, and print the result using printf\n    return 0;\n}';
-            return {
-              ...q,
-              starterCode: fallbackStarter,
-            };
+        if (q.type === 'programming') {
+          const rawLang = String(q.programmingLanguage || 'c').trim().toLowerCase();
+          const migratedLang =
+            rawLang === 'typescript' || rawLang === 'ts'
+              ? 'javascript'
+              : rawLang === 'jdk' || rawLang === 'openjdk'
+              ? 'java'
+              : q.programmingLanguage;
+          const nextQ =
+            migratedLang !== q.programmingLanguage
+              ? { ...q, programmingLanguage: migratedLang }
+              : q;
+
+          if (typeof nextQ.starterCode === 'string') {
+            const code = nextQ.starterCode.trim();
+            const hasTodo = /\bTODO\b/i.test(code);
+            const hasSolutionOutput =
+              /\b(printf|puts|putchar|cout|print|System\.out\.print|Console\.Write|console\.log|fmt\.Print|println!)\b/.test(
+                code
+              );
+            if (!hasTodo && hasSolutionOutput) {
+              const lang = String(nextQ.programmingLanguage || 'c').toLowerCase();
+              const fallbackStarter =
+                lang === 'python'
+                  ? "# Write your Python solution below\n\ndef solve():\n    # TODO: Implement logic and print the required output\n    pass\n\nif __name__ == '__main__':\n    solve()"
+                  : lang === 'cpp'
+                  ? '#include <iostream>\nusing namespace std;\n\nint main() {\n    // TODO: Read input from cin, implement your solution, and print output\n    return 0;\n}'
+                  : lang === 'java'
+                  ? 'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // TODO: Read input, implement your solution, and print output\n    }\n}'
+                  : lang === 'javascript'
+                  ? '// Read from INPUT string and log output using console.log()\nconst lines = INPUT.trim().split(/\\s+/);\n// TODO: Implement your solution here\n'
+                  : lang === 'sql'
+                  ? '-- TODO: Write your SQL query below (SQLite syntax)\nSELECT * FROM input_values;\n'
+                  : '#include <stdio.h>\n\nint main() {\n    // TODO: Read input using scanf, implement your solution, and print the result using printf\n    return 0;\n}';
+              return {
+                ...nextQ,
+                starterCode: fallbackStarter,
+              };
+            }
           }
+          return nextQ;
         }
         return q;
       });
@@ -534,8 +559,6 @@ function sanitizeServerStateCollections(stateObj: Record<string, any>): Record<s
   return stateObj;
 }
 
-let needsFirestoreHashSync = false;
-
 function hasPlaintextStudentPasswords(stateObj?: Record<string, any>): boolean {
   if (!stateObj) return false;
   const studentHasPlain =
@@ -592,7 +615,6 @@ function loadServerState(): SharedSyncPayload {
         lastPersistedStateJson = serializedState;
 
         if (hadPlaintextPass || hadLegacyOrOversizedLogo || hadPlaintextStudentPass) {
-          needsFirestoreHashSync = true;
           try {
             writeFileAtomic(STATE_FILE, JSON.stringify(parsed, null, 2));
           } catch {
@@ -810,15 +832,30 @@ function mergeArrayById(
           typeof item.password === 'string' ? item.password.trim() : '';
         const incomingHash =
           typeof item.passwordHash === 'string' ? item.passwordHash.trim() : '';
+        let passwordChanged = false;
         if (incomingPlain) {
           merged.passwordHash = hashStudentPassword(incomingPlain);
+          passwordChanged = true;
         } else if (incomingHash) {
-          merged.passwordHash = hashStudentPassword(incomingHash);
+          const nextHash = hashStudentPassword(incomingHash);
+          passwordChanged = Boolean(prev.passwordHash && prev.passwordHash !== nextHash);
+          merged.passwordHash = nextHash;
         } else if (prev.passwordHash) {
           merged.passwordHash = prev.passwordHash;
         } else if (typeof prev.password === 'string' && prev.password.trim()) {
           merged.passwordHash = hashStudentPassword(prev.password.trim());
         }
+        const statusDeactivated =
+          prev.status !== 'Inactive' && merged.status === 'Inactive';
+        const baseVersion = Math.max(
+          1,
+          Number(prev.sessionVersion || 1),
+          Number(item.sessionVersion || 1)
+        );
+        merged.sessionVersion =
+          passwordChanged || statusDeactivated
+            ? Math.max(baseVersion, Number(prev.sessionVersion || 1) + 1)
+            : baseVersion;
         delete merged.password;
       }
       map.set(id, merged);
@@ -1129,10 +1166,16 @@ async function startServer() {
     return false;
   };
 
-  // Global HTTP Security Headers (omits X-Frame-Options so AI Studio preview iframe works seamlessly)
+  // Global HTTP Security & Privacy Headers (omits X-Frame-Options so AI Studio preview iframe works seamlessly)
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader(
+      'X-Robots-Tag',
+      'noindex, nofollow, noarchive, nosnippet, noimageindex'
+    );
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader(
       'Permissions-Policy',
       'camera=(self), geolocation=(), microphone=(), payment=(), usb=()'
@@ -1159,6 +1202,13 @@ async function startServer() {
       );
     }
     next();
+  });
+
+  // Strict robots.txt blocking all search engines and automated crawlers
+  app.get('/robots.txt', (_req, res) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send('User-agent: *\nDisallow: /\n');
   });
 
   // Block direct HTTP access to sensitive server/config/workspace files in both dev and prod modes
@@ -1216,6 +1266,84 @@ async function startServer() {
       res.status(403).json({ ok: false, error: 'Forbidden' });
       return;
     }
+    next();
+  });
+
+  // Privacy Shield: Block social media preview scrapers (Facebook, Instagram, Meta, etc.),
+  // search crawlers, vulnerability scanners, and optional restricted countries
+  const HEALTH_PATHS = new Set(['/api/health', '/healthz', '/_ah/health', '/robots.txt']);
+  app.use((req, res, next) => {
+    if (HEALTH_PATHS.has(req.path)) {
+      next();
+      return;
+    }
+
+    const privacySettings = memoryStore.state?.settings || {};
+    const blockBots = privacySettings.blockBotsAndSocialPreviews !== false;
+    if (blockBots) {
+      const botCheck = checkBlockedBotUserAgent(
+        String(req.headers['user-agent'] || '')
+      );
+      if (botCheck.blocked) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        if (req.path.startsWith('/api/')) {
+          res.status(403).json({
+            ok: false,
+            error: 'Private institutional portal. Automated access is not permitted.',
+          });
+        } else {
+          res
+            .status(403)
+            .type('text/plain; charset=utf-8')
+            .send(
+              'Private institutional portal. Automated crawling and social link previews are disabled.'
+            );
+        }
+        return;
+      }
+
+      if (
+        req.path.startsWith('/api/') &&
+        isSocialMediaReferrer(String(req.headers.referer || ''))
+      ) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.status(403).json({
+          ok: false,
+          error: 'External social referral API requests are not permitted.',
+        });
+        return;
+      }
+    }
+
+    const enforceCountry = Boolean(privacySettings.enforceCountryRestriction);
+    if (enforceCountry) {
+      const allowedCountries = normalizeCountryCodeList(
+        privacySettings.allowedCountries
+      );
+      const geoDecision = evaluateCountryAccess({
+        enforce: true,
+        allowedCountries: allowedCountries.length > 0 ? allowedCountries : ['IN'],
+        headers: req.headers,
+      });
+      if (!geoDecision.allowed) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        if (req.path.startsWith('/api/')) {
+          res.status(403).json({
+            ok: false,
+            error: 'Access to this private portal is restricted to authorized regions.',
+          });
+        } else {
+          res
+            .status(403)
+            .type('text/plain; charset=utf-8')
+            .send(
+              'ExamFlow Private Institutional Portal — Access is restricted to authorized regions.'
+            );
+        }
+        return;
+      }
+    }
+
     next();
   });
 
@@ -1335,14 +1463,17 @@ async function startServer() {
     req: express.Request,
     res: express.Response,
     cookieName: string,
-    token: string
+    token: string,
+    rememberMe = true
   ) => {
     const attrs = [
       `${cookieName}=${encodeURIComponent(token)}`,
       'HttpOnly',
       'Path=/',
-      `Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}`,
     ];
+    if (rememberMe) {
+      attrs.push(`Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}`);
+    }
     if (isHttpsRequest(req)) {
       attrs.push('Secure', 'SameSite=None', 'Partitioned');
     } else {
@@ -1373,8 +1504,9 @@ async function startServer() {
   const setAdminSessionCookie = (
     req: express.Request,
     res: express.Response,
-    token: string
-  ) => setSessionCookie(req, res, ADMIN_SESSION_COOKIE, token);
+    token: string,
+    rememberMe = true
+  ) => setSessionCookie(req, res, ADMIN_SESSION_COOKIE, token, rememberMe);
 
   const clearAdminSessionCookie = (
     req: express.Request,
@@ -1384,8 +1516,9 @@ async function startServer() {
   const setFacultySessionCookie = (
     req: express.Request,
     res: express.Response,
-    token: string
-  ) => setSessionCookie(req, res, FACULTY_SESSION_COOKIE, token);
+    token: string,
+    rememberMe = true
+  ) => setSessionCookie(req, res, FACULTY_SESSION_COOKIE, token, rememberMe);
 
   const clearFacultySessionCookie = (
     req: express.Request,
@@ -1395,8 +1528,9 @@ async function startServer() {
   const setStudentSessionCookie = (
     req: express.Request,
     res: express.Response,
-    token: string
-  ) => setSessionCookie(req, res, STUDENT_SESSION_COOKIE, token);
+    token: string,
+    rememberMe = true
+  ) => setSessionCookie(req, res, STUDENT_SESSION_COOKIE, token, rememberMe);
 
   const clearStudentSessionCookie = (
     req: express.Request,
@@ -1673,6 +1807,10 @@ async function startServer() {
 
   const buildPublicStateView = (payload: SharedSyncPayload): SharedSyncPayload => {
     const s = payload.state?.settings || {};
+    const privatePortalMode = s.privatePortalMode !== false;
+    const blockBotsAndSocialPreviews = s.blockBotsAndSocialPreviews !== false;
+    const enforceCountryRestriction = Boolean(s.enforceCountryRestriction);
+    const allowedCountries = normalizeCountryCodeList(s.allowedCountries);
     return {
       updatedAt: payload.updatedAt,
       state: {
@@ -1687,20 +1825,27 @@ async function startServer() {
         activities: [],
         staffAuditLogs: [],
         retakeRequests: [],
-        publicSummary: getPublicSummary(payload.state),
+        publicSummary: privatePortalMode ? undefined : getPublicSummary(payload.state),
         settings: {
           institutionName: s.institutionName || 'Panimalar Engineering College',
-          academicSession: s.academicSession || '2025 - 2026 Academic Year',
+          academicSession: privatePortalMode
+            ? ''
+            : s.academicSession || '2025 - 2026 Academic Year',
           adminName: 'Administrator',
           adminEmail: '',
-          contactPhone: s.contactPhone || '',
-          websiteUrl: s.websiteUrl || '',
-          institutionAddress: s.institutionAddress || '',
-          timezone: s.timezone || 'UTC+05:30 (Indian Standard Time)',
+          contactPhone: privatePortalMode ? '' : s.contactPhone || '',
+          websiteUrl: privatePortalMode ? '' : s.websiteUrl || '',
+          institutionAddress: privatePortalMode ? '' : s.institutionAddress || '',
+          timezone: s.timezone || 'UTC+05:30 (IST / India Standard Time)',
           themeMode: s.themeMode || 'dark',
           accentColor: s.accentColor || 'blue',
           uiTheme: s.uiTheme,
           collegeLogoUrl: s.collegeLogoUrl || '/assets/panimalar-crest.png',
+          privatePortalMode,
+          hideWelcomePage: Boolean(s.hideWelcomePage),
+          blockBotsAndSocialPreviews,
+          enforceCountryRestriction,
+          allowedCountries: allowedCountries.length > 0 ? allowedCountries : ['IN'],
           enforceFullscreen: s.enforceFullscreen ?? true,
           autoSubmitOnMaxViolations: s.autoSubmitOnMaxViolations ?? true,
           maxViolationsAllowed: s.maxViolationsAllowed ?? 3,
@@ -1809,7 +1954,7 @@ async function startServer() {
         retakeRequests: scopedRetakes,
         certificates: scopedCerts,
         certificateTemplate: st.certificateTemplate,
-        activities: Array.isArray(st.activities) ? st.activities.slice(0, 15) : [],
+        activities: [],
         staffAuditLogs: [],
         settings: safeSettings,
         publicSummary: getPublicSummary(st),
@@ -2000,8 +2145,8 @@ async function startServer() {
       'python',
       'c',
       'cpp',
+      'java',
       'javascript',
-      'typescript',
       'sql',
     ]);
 
@@ -2022,17 +2167,27 @@ async function startServer() {
         // Authoritatively enforce the fixed programming language configured on the question
         const rawLang = String(q.programmingLanguage || 'c').trim().toLowerCase();
         const aliasedLang =
-          rawLang === 'c++' || rawLang === 'cxx'
+          rawLang === 'c++' || rawLang === 'cxx' || rawLang === 'g++'
             ? 'cpp'
-            : rawLang === 'py' || rawLang === 'python3'
-              ? 'python'
-              : rawLang === 'js' || rawLang === 'node' || rawLang === 'nodejs'
-                ? 'javascript'
-                : rawLang === 'ts'
-                  ? 'typescript'
-                  : rawLang === 'sqlite' || rawLang === 'sqlite3' || rawLang === 'mysql'
-                    ? 'sql'
-                    : rawLang;
+            : rawLang === 'gcc'
+              ? 'c'
+              : rawLang === 'jdk' || rawLang === 'openjdk'
+                ? 'java'
+                : rawLang === 'py' || rawLang === 'python3'
+                  ? 'python'
+                  : rawLang === 'js' ||
+                      rawLang === 'node' ||
+                      rawLang === 'nodejs' ||
+                      rawLang === 'ts' ||
+                      rawLang === 'typescript'
+                    ? 'javascript'
+                    : rawLang === 'sqlite' ||
+                        rawLang === 'sqlite3' ||
+                        rawLang === 'mysql' ||
+                        rawLang === 'postgres' ||
+                        rawLang === 'postgresql'
+                      ? 'sql'
+                      : rawLang;
         const lang = (allowedLangs.has(aliasedLang)
           ? aliasedLang
           : 'c') as ProgrammingLanguage;
@@ -2129,23 +2284,27 @@ async function startServer() {
     };
   };
 
-  // Real Native Code Compiler & Sandbox Execution API (Authenticated Student or Admin + CSRF + Rate-Limited)
+  // Real Native Code Compiler & Sandbox Execution API (Authenticated Student, Faculty, or Admin + CSRF + Rate-Limited)
   app.post('/api/code/run', async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const adminSession = resolveAdminSession(req, true);
-      const studentSession = adminSession ? null : resolveStudentSession(req, true);
-      if (!adminSession && !studentSession) {
+      const facultySession = adminSession ? null : resolveFacultySession(req, true);
+      const studentSession =
+        adminSession || facultySession ? null : resolveStudentSession(req, true);
+      if (!adminSession && !facultySession && !studentSession) {
         res.status(401).json({
           ok: false,
-          error: 'Please sign in as a Student or Administrator to compile and run code.',
+          error: 'Please sign in as a Student, Faculty member, or Administrator to compile and run code.',
         });
         return;
       }
 
       const limit = adminSession
         ? adminCodeRunLimiter.check(`code:admin:${adminSession.email}`)
-        : studentCodeRunLimiter.check(`code:student:${studentSession!.id}`);
+        : facultySession
+          ? adminCodeRunLimiter.check(`code:faculty:${facultySession.id}`)
+          : studentCodeRunLimiter.check(`code:student:${studentSession!.id}`);
       if (!limit.allowed) {
         res.setHeader('Retry-After', String(limit.retryAfterSec));
         res.status(429).json({
@@ -2156,23 +2315,72 @@ async function startServer() {
       }
 
       await ensureHydratedIfEmpty();
-      const isStaffSession = Boolean(adminSession);
+      let canonicalFacultyRecord: any = null;
+      if (facultySession) {
+        canonicalFacultyRecord = findCanonicalFaculty(
+          memoryStore.state?.faculty,
+          facultySession.id,
+          facultySession.staffId
+        );
+        if (
+          !canonicalFacultyRecord ||
+          canonicalFacultyRecord.status === 'Inactive' ||
+          Number(canonicalFacultyRecord.sessionVersion || 1) !==
+            Number(facultySession.sessionVersion || 1)
+        ) {
+          clearFacultySessionCookie(req, res);
+          res.status(401).json({
+            ok: false,
+            error: 'Your faculty session has expired or been reset. Please sign in again.',
+          });
+          return;
+        }
+      }
+      if (studentSession) {
+        const canonicalStudent = findCanonicalStudent(
+          memoryStore.state?.students,
+          studentSession.id,
+          studentSession.studentId
+        );
+        if (
+          !canonicalStudent ||
+          canonicalStudent.status === 'Inactive' ||
+          Number(canonicalStudent.sessionVersion || 1) !==
+            Number(studentSession.sessionVersion || 1)
+        ) {
+          clearStudentSessionCookie(req, res);
+          res.status(401).json({
+            ok: false,
+            error: 'Your student session has expired or been reset. Please sign in again.',
+          });
+          return;
+        }
+      }
+      const isStaffSession = Boolean(adminSession || canonicalFacultyRecord);
 
       const allowedLangs = new Set<string>([
         'python',
         'c',
         'cpp',
+        'java',
         'javascript',
-        'typescript',
         'sql',
       ]);
       const normalizeApiLanguage = (inputLang: unknown): string => {
         const raw = String(inputLang || 'c').trim().toLowerCase();
         if (raw === 'c++' || raw === 'cxx' || raw === 'g++') return 'cpp';
         if (raw === 'gcc') return 'c';
+        if (raw === 'jdk' || raw === 'openjdk') return 'java';
         if (raw === 'py' || raw === 'python3') return 'python';
-        if (raw === 'js' || raw === 'node' || raw === 'nodejs') return 'javascript';
-        if (raw === 'ts') return 'typescript';
+        if (
+          raw === 'js' ||
+          raw === 'node' ||
+          raw === 'nodejs' ||
+          raw === 'ts' ||
+          raw === 'typescript'
+        ) {
+          return 'javascript';
+        }
         if (raw === 'sqlite' || raw === 'sqlite3' || raw === 'mysql' || raw === 'postgres' || raw === 'postgresql') return 'sql';
         return raw;
       };
@@ -2181,7 +2389,7 @@ async function startServer() {
         res.status(400).json({
           ok: false,
           error:
-            'Unsupported programming language. Supported native compilers: C, C++, Python 3, JavaScript, TypeScript, and SQL.',
+            'Unsupported programming language. Supported native compilers: C, C++, Java, Python 3, JavaScript, and SQL.',
         });
         return;
       }
@@ -2209,6 +2417,21 @@ async function startServer() {
         }
 
         if (matchedQuestion) {
+          // Verify Faculty is permitted to access this exam's question within their assigned scope
+          if (canonicalFacultyRecord) {
+            const facultyView = buildFacultyStateView(memoryStore, canonicalFacultyRecord);
+            const allowedExamIds = new Set(
+              (facultyView.state.exams || []).map((e: any) => String(e?.id || ''))
+            );
+            if (!allowedExamIds.has(String(matchedQuestion.examId || ''))) {
+              res.status(403).json({
+                ok: false,
+                error: 'This question is outside your assigned subject/section scope.',
+              });
+              return;
+            }
+          }
+
           // Verify Student is permitted to access this exam's question
           if (!isStaffSession && studentSession) {
             const canonicalStudent = findCanonicalStudent(
@@ -2416,11 +2639,18 @@ async function startServer() {
     }
   });
 
-  app.get('/api/auth/admin/status', async (_req, res) => {
+  app.get('/api/auth/admin/status', async (req, res) => {
     try {
       await ensureHydratedIfEmpty();
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      res.json(adminAuth.getPublicStatus(getSettingsAdminEmail()));
+      const status = adminAuth.getPublicStatus(getSettingsAdminEmail());
+      const isPrivateMode = memoryStore.state?.settings?.privatePortalMode !== false;
+      const isAuthedAdmin = Boolean(resolveAdminSession(req, false));
+      res.json(
+        isPrivateMode && !isAuthedAdmin
+          ? { ...status, maskedRecoveryEmail: 'Authorized Admin Email' }
+          : status
+      );
     } catch {
       res.status(500).json({ ok: false, error: 'Failed to read authentication status.' });
     }
@@ -2510,9 +2740,10 @@ async function startServer() {
       }
 
       if (result.token) {
+        const rememberMe = req.body?.rememberMe !== false;
         clearStudentSessionCookie(req, res);
         clearFacultySessionCookie(req, res);
-        setAdminSessionCookie(req, res, result.token);
+        setAdminSessionCookie(req, res, result.token, rememberMe);
       }
 
       res.json({
@@ -2867,10 +3098,12 @@ async function startServer() {
         id: String(student.id),
         studentId: String(student.studentId),
         email: String(student.email || ''),
+        sessionVersion: Math.max(1, Number(student.sessionVersion || 1)),
       });
+      const rememberMe = req.body?.rememberMe !== false;
       clearAdminSessionCookie(req, res);
       clearFacultySessionCookie(req, res);
-      setStudentSessionCookie(req, res, token);
+      setStudentSessionCookie(req, res, token, rememberMe);
 
       res.json({
         ok: true,
@@ -2899,7 +3132,11 @@ async function startServer() {
         session.id,
         session.studentId
       );
-      if (!student || student.status === 'Inactive') {
+      if (
+        !student ||
+        student.status === 'Inactive' ||
+        Number(student.sessionVersion || 1) !== Number(session.sessionVersion || 1)
+      ) {
         clearStudentSessionCookie(req, res);
         res.status(200).json({ ok: true, authenticated: false });
         return;
@@ -3069,9 +3306,10 @@ async function startServer() {
         email: String(faculty.email || ''),
         sessionVersion: Math.max(1, Number(faculty.sessionVersion || 1)),
       });
+      const rememberMe = req.body?.rememberMe !== false;
       clearAdminSessionCookie(req, res);
       clearStudentSessionCookie(req, res);
-      setFacultySessionCookie(req, res, token);
+      setFacultySessionCookie(req, res, token, rememberMe);
 
       res.json({
         ok: true,
@@ -3205,9 +3443,49 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // Public Native Compiler Capabilities API (exposes live GCC/G++/Python/Node/SQL versions, no host paths)
-  app.get('/api/compilers', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  // Authenticated Native Compiler Capabilities API (exposes live GCC/G++/Python/Node/SQL versions to signed-in users only)
+  app.get('/api/compilers', async (req, res) => {
+    await ensureHydratedIfEmpty();
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const adminSession = resolveAdminSession(req, false);
+    const facultySession = adminSession ? null : resolveFacultySession(req, false);
+    const facultyValid = (() => {
+      if (!facultySession) return false;
+      const faculty = findCanonicalFaculty(
+        memoryStore.state?.faculty,
+        facultySession.id,
+        facultySession.staffId
+      );
+      return Boolean(
+        faculty &&
+          faculty.status !== 'Inactive' &&
+          Number(faculty.sessionVersion || 1) ===
+            Number(facultySession.sessionVersion || 1)
+      );
+    })();
+    const studentSession =
+      adminSession || facultyValid ? null : resolveStudentSession(req, false);
+    const studentValid = (() => {
+      if (!studentSession) return false;
+      const student = findCanonicalStudent(
+        memoryStore.state?.students,
+        studentSession.id,
+        studentSession.studentId
+      );
+      return Boolean(
+        student &&
+          student.status !== 'Inactive' &&
+          Number(student.sessionVersion || 1) ===
+            Number(studentSession.sessionVersion || 1)
+      );
+    })();
+    if (!adminSession && !facultyValid && !studentValid) {
+      res.status(401).json({
+        ok: false,
+        error: 'Authentication is required to inspect compiler runtimes.',
+      });
+      return;
+    }
     res.json({
       ok: true,
       compilers: getNativeCompilerCapabilities(),
@@ -3293,10 +3571,16 @@ async function startServer() {
           studentSession.id,
           studentSession.studentId
         );
-        if (student && student.status !== 'Inactive') {
+        if (
+          student &&
+          student.status !== 'Inactive' &&
+          Number(student.sessionVersion || 1) ===
+            Number(studentSession.sessionVersion || 1)
+        ) {
           res.json(buildStudentStateView(memoryStore, student));
           return;
         }
+        clearStudentSessionCookie(req, res);
       }
 
       res.json(buildPublicStateView(memoryStore));
@@ -3360,20 +3644,42 @@ async function startServer() {
               : [];
             const incomingStudents: any[] = Array.isArray(incomingState.students)
               ? incomingState.students.map((stu: any) => {
-                  if (
-                    (typeof stu?.password === 'string' && stu.password.trim()) ||
-                    (typeof stu?.passwordHash === 'string' && stu.passwordHash.trim())
-                  ) {
-                    return stu;
-                  }
                   const prevMatch = findCanonicalStudent(
                     prevStudents,
                     stu?.id,
                     stu?.studentId
                   );
+                  const hasNewPassword =
+                    (typeof stu?.password === 'string' && stu.password.trim()) ||
+                    (typeof stu?.passwordHash === 'string' &&
+                      stu.passwordHash.trim() &&
+                      stu.passwordHash.trim() !== prevMatch?.passwordHash);
+                  const statusDeactivated =
+                    prevMatch &&
+                    prevMatch.status !== 'Inactive' &&
+                    stu?.status === 'Inactive';
+                  const baseVersion = Math.max(
+                    1,
+                    Number(stu?.sessionVersion || 1),
+                    Number(prevMatch?.sessionVersion || 1)
+                  );
+                  const nextSessionVersion =
+                    hasNewPassword || statusDeactivated
+                      ? Math.max(baseVersion, Number(prevMatch?.sessionVersion || 1) + 1)
+                      : baseVersion;
+                  if (
+                    (typeof stu?.password === 'string' && stu.password.trim()) ||
+                    (typeof stu?.passwordHash === 'string' && stu.passwordHash.trim())
+                  ) {
+                    return { ...stu, sessionVersion: nextSessionVersion };
+                  }
                   return prevMatch?.passwordHash
-                    ? { ...stu, passwordHash: prevMatch.passwordHash }
-                    : stu;
+                    ? {
+                        ...stu,
+                        passwordHash: prevMatch.passwordHash,
+                        sessionVersion: nextSessionVersion,
+                      }
+                    : { ...stu, sessionVersion: nextSessionVersion };
                 })
               : [];
             const prevFaculty: any[] = Array.isArray(memoryStore.state?.faculty)
@@ -3472,10 +3778,16 @@ async function startServer() {
           verifiedStudent.id,
           verifiedStudent.studentId
         );
-        if (!canonicalStudent || canonicalStudent.status === 'Inactive') {
+        if (
+          !canonicalStudent ||
+          canonicalStudent.status === 'Inactive' ||
+          Number(canonicalStudent.sessionVersion || 1) !==
+            Number(verifiedStudent.sessionVersion || 1)
+        ) {
+          clearStudentSessionCookie(req, res);
           res.status(401).json({
             ok: false,
-            error: 'Student account is no longer active. Please sign in again.',
+            error: 'Student session is no longer active. Please sign in again.',
           });
           return;
         }
@@ -3553,30 +3865,30 @@ async function startServer() {
             ? nextState.retakeRequests.map((r: any) => ({ ...r }))
             : [];
 
-          // 1. Allow student to update ONLY their own editable contact/bio profile fields
+          // 1. Allow student to update ONLY their own editable contact/bio profile fields (sanitized server-side)
           if (Array.isArray(incomingState.students)) {
             const selfPatch = incomingState.students.find(
               (s: any) => String(s?.id || '') === verifiedId
             );
             if (selfPatch && typeof selfPatch === 'object') {
-              const allowedFields = [
-                'phone',
-                'dateOfBirth',
-                'gender',
-                'cgpa',
-                'address',
-                'city',
-                'guardianName',
-                'guardianPhone',
-                'linkedinUrl',
-                'githubUrl',
-                'skills',
-                'bio',
-              ] as const;
+              const fieldSanitizers: Record<string, (val: unknown) => string> = {
+                phone: (v) => sanitizeText(String(v ?? ''), 40),
+                dateOfBirth: (v) => sanitizeText(String(v ?? ''), 40),
+                gender: (v) => sanitizeText(String(v ?? ''), 40),
+                cgpa: (v) => sanitizeText(String(v ?? ''), 20),
+                address: (v) => sanitizeText(String(v ?? ''), 300),
+                city: (v) => sanitizeText(String(v ?? ''), 100),
+                guardianName: (v) => sanitizeText(String(v ?? ''), 160),
+                guardianPhone: (v) => sanitizeText(String(v ?? ''), 40),
+                linkedinUrl: (v) => sanitizeSafeUrl(v, false),
+                githubUrl: (v) => sanitizeSafeUrl(v, false),
+                skills: (v) => sanitizeText(String(v ?? ''), 500),
+                bio: (v) => sanitizeText(String(v ?? ''), 1500),
+              };
               const patchObj: Record<string, any> = {};
-              for (const field of allowedFields) {
+              for (const [field, cleanFn] of Object.entries(fieldSanitizers)) {
                 if (selfPatch[field] !== undefined) {
-                  patchObj[field] = selfPatch[field];
+                  patchObj[field] = cleanFn(selfPatch[field]);
                 }
               }
               if (Object.keys(patchObj).length > 0) {

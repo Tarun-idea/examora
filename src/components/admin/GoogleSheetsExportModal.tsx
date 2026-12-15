@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { FileSpreadsheet, Download, Copy, Check, ExternalLink, X } from 'lucide-react';
+import { FileSpreadsheet, Download, Copy, Check, X } from 'lucide-react';
 import { examStore } from '../../services/examStore.ts';
+import { escapeCsvCell } from '../../utils/csvSafe.ts';
 
 interface GoogleSheetsExportModalProps {
   onClose: () => void;
@@ -21,7 +22,7 @@ export const GoogleSheetsExportModal: React.FC<GoogleSheetsExportModalProps> = (
   // Generate CSV data based on type & selected exam filter
   const generateCsv = () => {
     if (exportType === 'results') {
-      const rows = [
+      const rows: string[][] = [
         [
           'Attempt_ID',
           'Exam_Title',
@@ -48,9 +49,9 @@ export const GoogleSheetsExportModal: React.FC<GoogleSheetsExportModalProps> = (
           const student = state.students.find((s) => s.id === att.studentId);
           rows.push([
             att.id,
-            `"${exam?.title || att.examTitle || ''}"`,
+            exam?.title || att.examTitle || '',
             student?.studentId || att.studentRegId || att.studentId,
-            `"${att.studentName || ''}"`,
+            att.studentName || '',
             att.studentEmail || '',
             `Section ${student?.section || 'A'}`,
             String(att.mcqScore ?? 0),
@@ -64,30 +65,30 @@ export const GoogleSheetsExportModal: React.FC<GoogleSheetsExportModalProps> = (
             att.submittedAt || '',
           ]);
         });
-      return rows.map((r) => r.join(',')).join('\n');
+      return rows.map((r) => r.map(escapeCsvCell).join(',')).join('\n');
     }
 
     if (exportType === 'students') {
-      const rows = [
+      const rows: string[][] = [
         ['Student_ID', 'Full_Name', 'Email', 'Department', 'Year', 'Section', 'Status', 'Created_At'],
       ];
       state.students.forEach((s) => {
         rows.push([
           s.studentId || '',
-          `"${s.name}"`,
+          s.name,
           s.email,
-          `"${s.department || ''}"`,
+          s.department || '',
           s.year || '',
           `Section ${s.section || 'A'}`,
           s.status === 'Active' ? 'Active' : 'Inactive',
           s.createdAt,
         ]);
       });
-      return rows.map((r) => r.join(',')).join('\n');
+      return rows.map((r) => r.map(escapeCsvCell).join(',')).join('\n');
     }
 
     // Questions export
-    const rows = [
+    const rows: string[][] = [
       ['Question_ID', 'Exam_Title', 'Type', 'Language', 'Question_Statement', 'Marks', 'Difficulty'],
     ];
     state.questions
@@ -99,15 +100,15 @@ export const GoogleSheetsExportModal: React.FC<GoogleSheetsExportModalProps> = (
         const qText = q.text || '';
         rows.push([
           q.id,
-          `"${exam?.title || ''}"`,
+          exam?.title || '',
           qType,
           qLang,
-          `"${qText.replace(/"/g, '""')}"`,
+          qText,
           String(q.marks),
           q.difficulty || 'Medium',
         ]);
       });
-    return rows.map((r) => r.join(',')).join('\n');
+    return rows.map((r) => r.map(escapeCsvCell).join(',')).join('\n');
   };
 
   const csvContent = generateCsv();
@@ -133,6 +134,7 @@ export const GoogleSheetsExportModal: React.FC<GoogleSheetsExportModalProps> = (
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (

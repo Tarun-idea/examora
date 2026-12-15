@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  GraduationCap,
   X,
   Printer,
   Download,

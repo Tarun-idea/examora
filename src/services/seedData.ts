@@ -117,10 +117,8 @@ export const INITIAL_SUBJECTS: Subject[] = [
 ];
 
 const now = new Date();
-const currentIso = now.toISOString();
 const tenMinutesAgo = new Date(now.getTime() - 10 * 60 * 1000).toISOString();
 const tomorrowIso = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
-const yesterdayIso = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
 
 export const INITIAL_EXAMS: Exam[] = [
   {

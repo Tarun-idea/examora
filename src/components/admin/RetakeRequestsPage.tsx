@@ -674,7 +674,7 @@ export const RetakeRequestsPage: React.FC = () => {
       </div>
 
       {/* Review Confirmation Modal (Approve / Decline / Revoke) */}
-      {reviewModal && (
+      {!isFaculty && reviewModal && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <form
             onSubmit={handleConfirmReviewAction}
@@ -768,7 +768,7 @@ export const RetakeRequestsPage: React.FC = () => {
       )}
 
       {/* Direct Admin Unlock Modal */}
-      {showDirectUnlockModal && (
+      {!isFaculty && showDirectUnlockModal && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <form
             onSubmit={handleConfirmDirectUnlock}
@@ -777,7 +777,7 @@ export const RetakeRequestsPage: React.FC = () => {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-400">
-                  {isFaculty ? 'Direct Faculty Override' : 'Direct Administrator Override'}
+                  Direct Administrator Override
                 </div>
                 <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
                   Direct Unlock Exam Retake
@@ -885,7 +885,7 @@ export const RetakeRequestsPage: React.FC = () => {
                     maxLength={400}
                     value={directUnlockNote}
                     onChange={(e) => setDirectUnlockNote(e.target.value)}
-                    placeholder="e.g., Direct retake unlocked by faculty coordinator."
+                    placeholder="e.g., Direct retake unlocked by examination administrator."
                     className="w-full rounded-xl border border-[#E4E1DA] dark:border-white/15 bg-white dark:bg-[#0B0F2B] px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-purple-600"
                   />
                 </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -22,7 +22,7 @@ import {
   RotateCcw,
   UserCheck,
 } from 'lucide-react';
-import { UserProfile, examStore } from '../services/examStore.ts';
+import { UserProfile, examStore, normalizeSection } from '../services/examStore.ts';
 import { InstitutionalHeaderBrand } from './common/InstitutionalHeaderBrand.tsx';
 import { GlobalFooter } from './common/GlobalFooter.tsx';
 import { ThemeModeToggle } from './common/ThemeModeToggle.tsx';
@@ -31,6 +31,8 @@ interface AppSidebarLayoutProps {
   currentUser: UserProfile;
   currentTab: string;
   onSelectTab: (tab: string) => void;
+  onOpenExamQuestions?: (examId: string) => void;
+  onOpenStudentResult?: (attemptId: string) => void;
   onLogout: () => void;
   children: React.ReactNode;
 }
@@ -42,23 +44,79 @@ interface NavItem {
   badgeCount?: number;
 }
 
+interface QuickSearchHit {
+  id: string;
+  category: string;
+  title: string;
+  subtitle: string;
+  action: () => void;
+}
+
 export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
   currentUser,
   currentTab,
   onSelectTab,
+  onOpenExamQuestions,
+  onOpenStudentResult,
   onLogout,
   children,
 }) => {
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
   const [showProfileMenu, setShowProfileMenu] = useState<boolean>(false);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const notificationsRef = useRef<HTMLDivElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showNotifications && !showProfileMenu && !searchOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        searchOpen &&
+        searchRef.current &&
+        !searchRef.current.contains(target)
+      ) {
+        setSearchOpen(false);
+      }
+      if (
+        showNotifications &&
+        notificationsRef.current &&
+        !notificationsRef.current.contains(target)
+      ) {
+        setShowNotifications(false);
+      }
+      if (
+        showProfileMenu &&
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(target)
+      ) {
+        setShowProfileMenu(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSearchOpen(false);
+        setShowNotifications(false);
+        setShowProfileMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showNotifications, showProfileMenu, searchOpen]);
 
   const isAdmin = currentUser.role === 'admin';
   const isFaculty = currentUser.role === 'faculty';
   const isStaff = isAdmin || isFaculty;
   const state = examStore.getState();
+  const visibleActivities = isAdmin ? state.activities : [];
   const collegeLogoUrl = state.settings.collegeLogoUrl || '';
 
   const formattedToday = new Date().toLocaleDateString('en-US', {
@@ -124,10 +182,176 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
     ? facultyNavItems
     : studentNavItems;
 
+  const quickSearchHits: QuickSearchHit[] = (() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const hits: QuickSearchHit[] = [];
+
+    if (isStaff) {
+      for (const exam of state.exams) {
+        if (
+          exam.title.toLowerCase().includes(q) ||
+          (exam.subjectName || '').toLowerCase().includes(q) ||
+          (exam.status || '').toLowerCase().includes(q)
+        ) {
+          hits.push({
+            id: `exam-${exam.id}`,
+            category: 'Examination',
+            title: exam.title,
+            subtitle: `${exam.subjectName} · ${exam.status} · ${exam.scheduledDate}`,
+            action: () => onSelectTab('admin-exams'),
+          });
+        }
+        if (hits.length >= 3) break;
+      }
+
+      for (const stu of state.students) {
+        if (
+          stu.name.toLowerCase().includes(q) ||
+          stu.studentId.toLowerCase().includes(q) ||
+          stu.email.toLowerCase().includes(q) ||
+          `section ${normalizeSection(stu.section || 'A')}`.toLowerCase().includes(q)
+        ) {
+          hits.push({
+            id: `stu-${stu.id}`,
+            category: 'Student',
+            title: stu.name,
+            subtitle: `${stu.studentId} · Section ${normalizeSection(stu.section || 'A')} · ${stu.status}`,
+            action: () => onSelectTab('admin-students'),
+          });
+        }
+        if (hits.length >= 6) break;
+      }
+
+      if (isAdmin) {
+        for (const fac of state.faculty || []) {
+          if (
+            fac.name.toLowerCase().includes(q) ||
+            fac.staffId.toLowerCase().includes(q) ||
+            fac.email.toLowerCase().includes(q)
+          ) {
+            hits.push({
+              id: `fac-${fac.id}`,
+              category: 'Faculty',
+              title: fac.name,
+              subtitle: `${fac.staffId} · ${fac.status}`,
+              action: () => onSelectTab('admin-faculty'),
+            });
+          }
+          if (hits.length >= 8) break;
+        }
+
+        for (const sub of state.subjects) {
+          if (
+            sub.code.toLowerCase().includes(q) ||
+            sub.name.toLowerCase().includes(q)
+          ) {
+            hits.push({
+              id: `sub-${sub.id}`,
+              category: 'Subject',
+              title: `${sub.code} — ${sub.name}`,
+              subtitle: `${sub.status} · Sections ${sub.cohorts.join(', ')}`,
+              action: () => onSelectTab('admin-subjects'),
+            });
+          }
+          if (hits.length >= 10) break;
+        }
+      }
+
+      for (const question of state.questions) {
+        if (question.text.toLowerCase().includes(q)) {
+          const parentExam = state.exams.find((e) => e.id === question.examId);
+          hits.push({
+            id: `q-${question.id}`,
+            category: 'Question',
+            title: question.text.replace(/\s+/g, ' ').slice(0, 72),
+            subtitle: `${question.type.toUpperCase()} · ${parentExam?.title || 'Question Bank'} · ${question.marks} marks`,
+            action: () =>
+              onOpenExamQuestions
+                ? onOpenExamQuestions(question.examId)
+                : onSelectTab('admin-questions'),
+          });
+        }
+        if (hits.length >= 10) break;
+      }
+    } else {
+      const studentSection = normalizeSection(currentUser.section || 'A');
+      const assignedExams = state.exams.filter(
+        (e) =>
+          String(e.status || '').trim().toLowerCase() !== 'draft' &&
+          (e.assignedStudentIds.includes(currentUser.id) ||
+            e.assignedCohorts.map(normalizeSection).includes(studentSection))
+      );
+      for (const exam of assignedExams) {
+        if (
+          exam.title.toLowerCase().includes(q) ||
+          (exam.subjectName || '').toLowerCase().includes(q)
+        ) {
+          hits.push({
+            id: `stu-exam-${exam.id}`,
+            category: 'Examination',
+            title: exam.title,
+            subtitle: `${exam.subjectName} · ${exam.scheduledDate} · ${exam.durationMinutes}m`,
+            action: () => onSelectTab('student-exams'),
+          });
+        }
+        if (hits.length >= 4) break;
+      }
+
+      const publishedResults = state.attempts.filter(
+        (a) => a.studentId === currentUser.id && a.status === 'published'
+      );
+      for (const att of publishedResults) {
+        if (
+          att.examTitle.toLowerCase().includes(q) ||
+          att.subjectName.toLowerCase().includes(q)
+        ) {
+          hits.push({
+            id: `stu-res-${att.id}`,
+            category: 'Result',
+            title: att.examTitle,
+            subtitle: `${att.totalScore}/${att.maxScore} (${att.percentage}%) · ${att.passed ? 'Passed' : 'Completed'}`,
+            action: () =>
+              onOpenStudentResult
+                ? onOpenStudentResult(att.id)
+                : onSelectTab('student-results'),
+          });
+        }
+        if (hits.length >= 7) break;
+      }
+
+      const studentCerts = state.certificates.filter(
+        (c) => c.studentId === currentUser.id
+      );
+      for (const cert of studentCerts) {
+        if (
+          cert.examTitle.toLowerCase().includes(q) ||
+          cert.certificateNumber.toLowerCase().includes(q)
+        ) {
+          hits.push({
+            id: `stu-cert-${cert.id}`,
+            category: 'Certificate',
+            title: cert.examTitle,
+            subtitle: `${cert.certificateNumber} · ${cert.grade}`,
+            action: () => onSelectTab('student-certificates'),
+          });
+        }
+        if (hits.length >= 9) break;
+      }
+    }
+
+    return hits.slice(0, 8);
+  })();
+
   const handleGlobalSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchQuery.trim().toLowerCase();
     if (!q) return;
+    if (quickSearchHits.length > 0) {
+      quickSearchHits[0].action();
+      setSearchOpen(false);
+      return;
+    }
     if (isStaff) {
       if (q.includes('retake') || q.includes('unlock') || q.includes('request')) {
         onSelectTab('admin-retakes');
@@ -163,6 +387,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
         onSelectTab('student-exams');
       }
     }
+    setSearchOpen(false);
   };
 
   const renderNavContent = (expanded: boolean, closeMobileOnSelect = false) => (
@@ -232,7 +457,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
   return (
     <div className="h-screen overflow-hidden bg-[#FAF9F7] dark:bg-[#07081B] text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Workspace Top Header Bar */}
-      <header className="shrink-0 z-40 bg-white dark:bg-[#0A0D27] border-b border-[#E4E1DA] dark:border-purple-500/25 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4 ml-0 mt-0 h-[92.8px]">
+      <header className="shrink-0 z-40 bg-white dark:bg-[#0A0D27] border-b border-[#E4E1DA] dark:border-purple-500/25 px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3 sm:gap-4 ml-0 mt-0 min-h-[68px] sm:min-h-[88px]">
         <div className="flex items-center gap-3 shrink-0 min-w-0">
           {/* Mobile Drawer Trigger */}
           <button
@@ -270,19 +495,76 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
 
         {/* Center-Right Search & Controls */}
         <div className="flex-1 flex items-center justify-end gap-2.5 sm:gap-3 min-w-0">
-          <form
-            onSubmit={handleGlobalSearchSubmit}
-            className="relative hidden md:block shrink-0"
-          >
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search anything (exams, students, subjects)..."
-              className="w-[260px] xl:w-[300px] h-[38px] pl-9 pr-4 py-2 rounded-full bg-[#FAF9F7] dark:bg-[#11153A] border border-[#E4E1DA] dark:border-purple-500/30 focus:border-violet-500 dark:focus:border-purple-400 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none transition-colors"
-            />
-          </form>
+          <div ref={searchRef} className="relative hidden md:block shrink-0">
+            <form onSubmit={handleGlobalSearchSubmit} className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
+                }}
+                placeholder={
+                  isStaff
+                    ? 'Search exams, students, questions...'
+                    : 'Search your exams, results, certificates...'
+                }
+                className="w-[260px] xl:w-[300px] h-[38px] pl-9 pr-8 py-2 rounded-full bg-[#FAF9F7] dark:bg-[#11153A] border border-[#E4E1DA] dark:border-purple-500/30 focus:border-violet-500 dark:focus:border-purple-400 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none transition-colors"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </form>
+
+            {searchOpen && searchQuery.trim().length > 0 && (
+              <div className="absolute right-0 mt-2 w-[340px] bg-white dark:bg-[#0E1132] rounded-2xl shadow-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-2 z-[100]">
+                {quickSearchHits.length > 0 ? (
+                  <div className="max-h-72 overflow-y-auto divide-y divide-[#ECE9E2] dark:divide-purple-500/15">
+                    {quickSearchHits.map((hit) => (
+                      <button
+                        key={hit.id}
+                        type="button"
+                        onClick={() => {
+                          hit.action();
+                          setSearchOpen(false);
+                          setSearchQuery('');
+                        }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-violet-50 dark:hover:bg-purple-500/15 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {hit.title}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700 dark:text-purple-300 shrink-0">
+                            {hit.category}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {hit.subtitle}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-3 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
+                    No matching records for &ldquo;{searchQuery.trim()}&rdquo;. Press Enter to jump by keyword.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Date Display */}
           <div className="hidden xl:inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#FAF9F7] dark:bg-[#11153A] border border-[#E4E1DA] dark:border-purple-500/30 text-xs font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
@@ -294,7 +576,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
           <ThemeModeToggle className="rounded-full" />
 
           {/* Notification Bell */}
-          <div className="relative">
+          <div ref={notificationsRef} className="relative">
             <button
               type="button"
               aria-label="Notifications"
@@ -305,21 +587,21 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
               className="relative p-2.5 rounded-full bg-[#FAF9F7] dark:bg-[#11153A] border border-[#E4E1DA] dark:border-purple-500/30 text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-[#F3F1EC] dark:hover:bg-[#1D225C] transition-colors cursor-pointer"
             >
               <Bell className="w-4 h-4" />
-              {state.activities.length > 0 && (
+              {visibleActivities.length > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-violet-600 text-white text-[10px] font-bold font-mono flex items-center justify-center">
-                  {state.activities.length > 9 ? '9+' : state.activities.length}
+                  {visibleActivities.length > 9 ? '9+' : visibleActivities.length}
                 </span>
               )}
             </button>
 
             {showNotifications && (
-              <div className="absolute right-0 mt-2 w-88 bg-white dark:bg-[#0E1132] rounded-2xl shadow-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-4 z-[100]">
+              <div className="absolute right-0 mt-2 w-[min(22rem,calc(100vw-2rem))] bg-white dark:bg-[#0E1132] rounded-2xl shadow-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-4 z-[100]">
                 <div className="flex items-center justify-between pb-2.5 border-b border-[#E4E1DA] dark:border-purple-500/20">
                   <span className="text-xs font-bold text-slate-900 dark:text-white">
-                    Notifications ({state.activities.length})
+                    Notifications ({visibleActivities.length})
                   </span>
                   <div className="flex items-center gap-3">
-                    {!isFaculty && state.activities.length > 0 && (
+                    {isAdmin && visibleActivities.length > 0 && (
                       <button
                         type="button"
                         onClick={() => examStore.clearAllActivities()}
@@ -338,8 +620,8 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                   </div>
                 </div>
                 <div className="mt-2 max-h-64 overflow-y-auto divide-y divide-[#ECE9E2] dark:divide-purple-500/15">
-                  {state.activities.length > 0 ? (
-                    state.activities.map((act) => (
+                  {visibleActivities.length > 0 ? (
+                    visibleActivities.map((act) => (
                       <div
                         key={act.id}
                         className="py-2.5 flex items-start justify-between gap-2.5 text-xs"
@@ -352,7 +634,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                             {act.timeAgo}
                           </div>
                         </div>
-                        {!isFaculty && (
+                        {isAdmin && (
                           <button
                             type="button"
                             aria-label="Remove notification"
@@ -376,7 +658,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
           </div>
 
           {/* User Profile Menu */}
-          <div className="relative">
+          <div ref={profileMenuRef} className="relative">
             <button
               type="button"
               onClick={() => {

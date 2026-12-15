@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Database,
   SunMoon,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   examStore,
@@ -30,6 +31,18 @@ import {
 } from '../../services/examStore.ts';
 import { preloadFirebaseModule } from '../../services/firebaseLoader.ts';
 import { ThemePreferenceSelector } from '../common/ThemeModeToggle.tsx';
+import { sanitizeClientUrl } from '../../utils/csvSafe.ts';
+
+const ALLOWED_LOGO_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+const DEFAULT_IST_TIMEZONE = 'UTC+05:30 (IST / India Standard Time)';
+
+function normalizeTimezoneValue(raw?: string): string {
+  if (!raw || raw === 'UTC+05:30 (Indian Standard Time)') {
+    return DEFAULT_IST_TIMEZONE;
+  }
+  return raw;
+}
 
 export const AdminSettingsPage: React.FC = () => {
   const state = examStore.getState();
@@ -46,7 +59,7 @@ export const AdminSettingsPage: React.FC = () => {
     state.settings.adminEmail
   );
   const [contactPhone, setContactPhone] = useState<string>(
-    state.settings.contactPhone || '+91 9025846979'
+    state.settings.contactPhone || ''
   );
   const [websiteUrl, setWebsiteUrl] = useState<string>(
     state.settings.websiteUrl || 'https://panimalar.ac.in'
@@ -56,12 +69,29 @@ export const AdminSettingsPage: React.FC = () => {
       'Department of AI and Data Science, Panimalar Engineering College, Chennai'
   );
   const [timezone, setTimezone] = useState<string>(
-    state.settings.timezone || 'UTC+05:30 (Indian Standard Time)'
+    normalizeTimezoneValue(state.settings.timezone)
   );
   const [collegeLogoUrl, setCollegeLogoUrl] = useState<string>(
     state.settings.collegeLogoUrl || ''
   );
+  const [privatePortalMode, setPrivatePortalMode] = useState<boolean>(
+    state.settings.privatePortalMode !== false
+  );
+  const [hideWelcomePage, setHideWelcomePage] = useState<boolean>(
+    Boolean(state.settings.hideWelcomePage)
+  );
+  const [blockBotsAndSocialPreviews, setBlockBotsAndSocialPreviews] =
+    useState<boolean>(state.settings.blockBotsAndSocialPreviews !== false);
+  const [enforceCountryRestriction, setEnforceCountryRestriction] =
+    useState<boolean>(Boolean(state.settings.enforceCountryRestriction));
+  const [allowedCountriesInput, setAllowedCountriesInput] = useState<string>(
+    Array.isArray(state.settings.allowedCountries) &&
+      state.settings.allowedCountries.length > 0
+      ? state.settings.allowedCountries.join(', ')
+      : 'IN'
+  );
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
+  const [logoError, setLogoError] = useState<string | null>(null);
   const [cloudSync, setCloudSync] = useState(() => examStore.getCloudSyncStatus());
   const [cloudBanner, setCloudBanner] = useState<{
     type: 'success' | 'error';
@@ -111,7 +141,11 @@ export const AdminSettingsPage: React.FC = () => {
       setCloudBanner({
         type: 'error',
         text: res.error || 'Could not save backup to Firestore Cloud.',
-        canSwitchAccount: Boolean(res.error?.includes('tarunkumarv2008@gmail.com')),
+        canSwitchAccount: Boolean(
+          res.error?.includes('authorized Administrator Google account') ||
+            res.error?.includes('does not have Firestore Admin') ||
+            res.error?.includes('cannot write to Firestore')
+        ),
       });
     }
   };
@@ -170,7 +204,17 @@ export const AdminSettingsPage: React.FC = () => {
 
   const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setLogoError(null);
+    if (!ALLOWED_LOGO_TYPES.has(file.type)) {
+      setLogoError('Please upload a PNG, JPG, or WebP image file (SVG files are not permitted).');
+      return;
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      setLogoError('Logo image must be 2 MB or smaller.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -185,6 +229,7 @@ export const AdminSettingsPage: React.FC = () => {
   };
 
   const handleClearLogo = () => {
+    setLogoError(null);
     setCollegeLogoUrl('/assets/panimalar-crest.png');
     examStore.updateSettings({ collegeLogoUrl: '/assets/panimalar-crest.png' });
     setSavedBanner('Restored official Panimalar Engineering College Crest.');
@@ -192,19 +237,45 @@ export const AdminSettingsPage: React.FC = () => {
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    const safeWebsite = sanitizeClientUrl(websiteUrl);
+    setWebsiteUrl(safeWebsite);
     examStore.updateSettings({
       institutionName: institutionName.trim() || state.settings.institutionName,
       academicSession: academicSession.trim(),
       adminName: adminName.trim() || state.settings.adminName,
       adminEmail: adminEmail.trim() || state.settings.adminEmail,
       contactPhone: contactPhone.trim(),
-      websiteUrl: websiteUrl.trim(),
+      websiteUrl: safeWebsite,
       institutionAddress: institutionAddress.trim(),
-      timezone,
+      timezone: normalizeTimezoneValue(timezone),
       collegeLogoUrl,
     });
     setSavedBanner(
       'General institution details and official college logo saved across all portals, Hall Tickets, and Certificates.'
+    );
+  };
+
+  const handleSavePrivacySettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedCountries = Array.from(
+      new Set(
+        allowedCountriesInput
+          .split(/[\s,;]+/)
+          .map((c) => c.trim().toUpperCase())
+          .filter((c) => /^[A-Z]{2}$/.test(c))
+      )
+    );
+    const finalCountries = parsedCountries.length > 0 ? parsedCountries : ['IN'];
+    setAllowedCountriesInput(finalCountries.join(', '));
+    examStore.updateSettings({
+      privatePortalMode,
+      hideWelcomePage,
+      blockBotsAndSocialPreviews,
+      enforceCountryRestriction,
+      allowedCountries: finalCountries,
+    });
+    setSavedBanner(
+      'Privacy and access security controls saved and enforced on the server.'
     );
   };
 
@@ -286,6 +357,124 @@ export const AdminSettingsPage: React.FC = () => {
         <ThemePreferenceSelector />
       </div>
 
+      {/* Privacy & Access Security Controls Card */}
+      <form
+        onSubmit={handleSavePrivacySettings}
+        className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs space-y-5"
+      >
+        <div className="pb-4 border-b border-slate-100">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-emerald-600" />
+            <h2 className="text-base font-extrabold text-slate-900">
+              Privacy &amp; Access Security Controls
+            </h2>
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Keep ExamFlow private to authorized institutional users, prevent search engine indexing, and block social media link previewers (Facebook, Instagram, WhatsApp) and automated bots.
+          </p>
+        </div>
+
+        <div className="space-y-4">
+          <label className="flex items-start justify-between gap-4 p-4 rounded-2xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+            <div className="space-y-1">
+              <div className="text-xs font-extrabold text-slate-900">
+                Private Portal Data Protection (Recommended)
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Keeps student/exam counts, personal contact details, and runtime metadata hidden from unauthenticated visitors while clearly marking the portal as authorized-access only.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={privatePortalMode}
+              onChange={(e) => setPrivatePortalMode(e.target.checked)}
+              className="mt-1 h-4 w-4 accent-violet-600 shrink-0"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-4 p-4 rounded-2xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+            <div className="space-y-1">
+              <div className="text-xs font-extrabold text-slate-900">
+                Direct Sign-In Gate (Hide Welcome Page)
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Optional: skips the Welcome Page and sends unauthenticated visitors straight to the Sign-In screen. Leave off to keep the Welcome Page visible.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={hideWelcomePage}
+              onChange={(e) => setHideWelcomePage(e.target.checked)}
+              className="mt-1 h-4 w-4 accent-violet-600 shrink-0"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-4 p-4 rounded-2xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+            <div className="space-y-1">
+              <div className="text-xs font-extrabold text-slate-900">
+                Block Search Crawlers &amp; Social Media Preview Bots (Facebook / Instagram / Meta)
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Enforces <code className="font-mono">robots.txt (Disallow: /)</code>, <code className="font-mono">noindex</code> and <code className="font-mono">no-referrer</code> headers, and rejects social preview scrapers and automated scanners with HTTP 403.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={blockBotsAndSocialPreviews}
+              onChange={(e) => setBlockBotsAndSocialPreviews(e.target.checked)}
+              className="mt-1 h-4 w-4 accent-violet-600 shrink-0"
+            />
+          </label>
+
+          <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3">
+            <label className="flex items-start justify-between gap-4 cursor-pointer">
+              <div className="space-y-1">
+                <div className="text-xs font-extrabold text-slate-900">
+                  Restrict Access by Country (Optional Geo-Filter)
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Blocks requests whose cloud proxy country header is outside your allowed ISO country codes (for example, <strong className="text-slate-700">IN</strong> for India only). Leave off if authorized users sign in via VPNs or international networks.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={enforceCountryRestriction}
+                onChange={(e) => setEnforceCountryRestriction(e.target.checked)}
+                className="mt-1 h-4 w-4 accent-violet-600 shrink-0"
+              />
+            </label>
+
+            {enforceCountryRestriction && (
+              <div className="pt-1">
+                <label
+                  htmlFor="setting-allowed-countries"
+                  className="block text-[11px] font-bold text-slate-700 mb-1"
+                >
+                  Allowed Country Codes (2-letter ISO codes, comma-separated)
+                </label>
+                <input
+                  id="setting-allowed-countries"
+                  type="text"
+                  value={allowedCountriesInput}
+                  onChange={(e) => setAllowedCountriesInput(e.target.value)}
+                  placeholder="IN"
+                  className="w-full sm:max-w-xs px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono uppercase text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex justify-end pt-2 border-t border-slate-100">
+          <button
+            type="submit"
+            className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 cursor-pointer"
+          >
+            Save Privacy &amp; Security Settings
+          </button>
+        </div>
+      </form>
+
       {/* Cloud Backup & Data Restore Card (Firestore + JSON) */}
       <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs space-y-5">
         <div className="pb-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -298,9 +487,11 @@ export const AdminSettingsPage: React.FC = () => {
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               Restore your previous students, subjects, exams, questions, attempts, and certificates
-              from Firestore Cloud Backup (sign in with{' '}
-              <span className="font-semibold text-slate-700">tarunkumarv2008@gmail.com</span>) or
-              keep an offline JSON backup copy.
+              from Firestore Cloud Backup (sign in with your{' '}
+              <span className="font-semibold text-slate-700">
+                authorized Administrator Google account
+              </span>
+              ) or keep an offline JSON backup copy.
             </p>
           </div>
           <div className="text-xs font-semibold text-slate-600 shrink-0">
@@ -453,13 +644,19 @@ export const AdminSettingsPage: React.FC = () => {
                 : 'Default ExamFlow Academic Crest'}
             </div>
             <p className="text-[11px] text-slate-500">
-              Upload PNG, JPG, or SVG emblem (recommended square 120×120px).
+              Upload PNG, JPG, or WebP emblem up to 2 MB (recommended square 120×120px).
             </p>
+            {logoError && (
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{logoError}</span>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp"
                 aria-label="Upload College Logo"
                 onChange={handleLogoFileUpload}
                 className="hidden"
@@ -602,7 +799,7 @@ export const AdminSettingsPage: React.FC = () => {
               type="email"
               value={adminEmail}
               onChange={(e) => setAdminEmail(e.target.value)}
-              placeholder="tarunkumarv2008@gmail.com"
+              placeholder="admin@institution.edu"
               className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
             />
             <p className="text-[11px] text-slate-500 mt-1">
@@ -623,7 +820,7 @@ export const AdminSettingsPage: React.FC = () => {
               type="text"
               value={contactPhone}
               onChange={(e) => setContactPhone(e.target.value)}
-              placeholder="+91 9025846979"
+              placeholder="Optional institutional helpdesk number"
               className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
             />
           </div>

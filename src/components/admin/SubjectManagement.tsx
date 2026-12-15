@@ -30,6 +30,7 @@ export const SubjectManagement: React.FC = () => {
   const [webcamProctoring, setWebcamProctoring] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const toggleSection = (sec: string) => {
     setSelectedCohorts((prev) =>
@@ -101,6 +102,7 @@ export const SubjectManagement: React.FC = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
     const res = examStore.deleteSubject(id);
+    setConfirmDeleteId(null);
     if (!res.success && res.error) {
       setErrorMsg(res.error);
     } else {
@@ -200,14 +202,33 @@ export const SubjectManagement: React.FC = () => {
                       <Edit3 className="w-3.5 h-3.5" />
                       Edit
                     </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${sub.name}`}
-                      onClick={() => handleDelete(sub.id)}
-                      className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/20 transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {confirmDeleteId === sub.id ? (
+                      <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-500/40 rounded-lg px-1.5 py-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(sub.id)}
+                          className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition-colors cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${sub.name}`}
+                        onClick={() => setConfirmDeleteId(sub.id)}
+                        className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/20 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -257,6 +278,25 @@ export const SubjectManagement: React.FC = () => {
             </div>
           );
         })}
+        {state.subjects.length === 0 && (
+          <div className="md:col-span-2 lg:col-span-3 bg-white dark:bg-[#0E1132] rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-10 text-center space-y-3">
+            <BookOpen className="w-8 h-8 text-blue-500 mx-auto" />
+            <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+              No academic subjects configured yet
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-300 max-w-md mx-auto">
+              Create your first subject to assign student sections (A–L), configure proctoring rules, and link live examinations.
+            </p>
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Add Subject
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Add / Edit Subject Modal */}
@@ -403,8 +443,8 @@ export const SubjectManagement: React.FC = () => {
                   onClick={() => setWebcamProctoring(!webcamProctoring)}
                   className={`px-4 py-1.5 rounded-full text-xs font-extrabold border transition-colors cursor-pointer ${
                     webcamProctoring
-                      ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-300'
-                      : 'bg-rose-500/25 border-rose-400/50 text-rose-200'
+                      ? 'bg-emerald-50 dark:bg-emerald-500/25 border-emerald-200 dark:border-emerald-400/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/35'
+                      : 'bg-rose-50 dark:bg-rose-500/25 border-rose-200 dark:border-rose-400/50 text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/35'
                   }`}
                 >
                   {webcamProctoring ? 'ON' : 'OFF'}

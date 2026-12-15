@@ -126,13 +126,10 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
     for (const stu of assignedStudents) {
       const ncId = `nc-${exam.id}-${stu.id}`;
       if (seenNotCompletedIds.has(ncId)) continue;
-      const hasCompletedAttempt = state.attempts.some(
-        (a) =>
-          a.examId === exam.id &&
-          a.studentId === stu.id &&
-          a.status !== 'in-progress'
+      const hasAnyAttempt = state.attempts.some(
+        (a) => a.examId === exam.id && a.studentId === stu.id
       );
-      if (!hasCompletedAttempt) {
+      if (!hasAnyAttempt) {
         seenNotCompletedIds.add(ncId);
         notCompletedItems.push({
           kind: 'not-completed',

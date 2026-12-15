@@ -63,6 +63,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
   const [exportExamId, setExportExamId] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDeleteExamId, setConfirmDeleteExamId] = useState<string | null>(null);
 
   // Create / Edit Form State
   const [editingExamId, setEditingExamId] = useState<string | null>(null);
@@ -193,6 +194,21 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
       .map((s) => s.id);
 
     if (editingExamId) {
+      const existingExam = state.exams.find((ex) => ex.id === editingExamId);
+      const prevCohorts = new Set(
+        normalizeAndDedupeSections(existingExam?.assignedCohorts || [])
+      );
+      const explicitIndividualIds = (existingExam?.assignedStudentIds || []).filter(
+        (sid) => {
+          const stu = state.students.find((s) => s.id === sid);
+          if (!stu) return false;
+          // Preserve students explicitly assigned individually from outside previous cohorts
+          return !prevCohorts.has(normalizeSection(stu.section));
+        }
+      );
+      const nextAssignedStudentIds = Array.from(
+        new Set([...explicitIndividualIds, ...matchingStudentIds])
+      );
       examStore.updateExam(editingExamId, {
         title: title.trim(),
         subjectId,
@@ -208,6 +224,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
         instructions: instructions.trim(),
         status,
         assignedCohorts: cleanCohorts,
+        assignedStudentIds: nextAssignedStudentIds,
         webcamProctoring,
         autoPublishAt: autoPublishAt || undefined,
       });
@@ -1128,7 +1145,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                           </span>
                         </div>
 
-                        <h2 className="text-xl font-extrabold text-white mt-1.5 leading-snug break-words">
+                        <h2 className="text-xl font-extrabold text-slate-900 dark:text-white mt-1.5 leading-snug break-words">
                           {exam.title || 'Untitled Examination'}
                         </h2>
                       </div>
@@ -1338,17 +1355,37 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            aria-label={`Delete ${exam.title}`}
-                            onClick={() => {
-                              examStore.deleteExam(exam.id);
-                              showBannerMessage(`Deleted examination "${exam.title}".`);
-                            }}
-                            className="p-2 rounded-xl text-red-500 hover:bg-red-50 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {confirmDeleteExamId === exam.id ? (
+                            <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-500/40 rounded-xl px-2 py-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  examStore.deleteExam(exam.id);
+                                  setConfirmDeleteExamId(null);
+                                  showBannerMessage(`Deleted examination "${exam.title}".`);
+                                }}
+                                className="px-2 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteExamId(null)}
+                                className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition-colors cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Delete ${exam.title}`}
+                              onClick={() => setConfirmDeleteExamId(exam.id)}
+                              className="p-2 rounded-xl text-red-500 hover:bg-red-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -1527,9 +1564,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-slate-700">
-                    {isFaculty
-                      ? `Assigned Student Sections (${availableSections.join(', ')})`
-                      : 'Assigned Student Sections (A – L)'}
+                    Assigned Student Sections (A – L)
                   </label>
                   <div className="flex items-center gap-2 text-[11px]">
                     <button
@@ -1537,7 +1572,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                       onClick={() => setAssignedCohorts([...availableSections])}
                       className="font-bold text-blue-600 hover:underline cursor-pointer"
                     >
-                      {isFaculty ? 'Select All Assigned' : 'Select All (A–L)'}
+                      Select All (A–L)
                     </button>
                     <span className="text-slate-300">|</span>
                     <button

@@ -57,6 +57,7 @@ interface DetectedNativeBinary {
   available: boolean;
   mode: 'native' | 'sandbox' | 'unavailable';
   binaryPath: string | null;
+  runtimePath?: string | null;
   majorVersion: number | null;
   fullVersion: string | null;
   shortVersion: string | null;
@@ -69,7 +70,7 @@ interface DetectedNativeBinary {
 
 export interface ToolchainProbeOverrides {
   env?: NodeJS.ProcessEnv;
-  candidates?: Partial<Record<'c' | 'cpp' | 'python', string[]>>;
+  candidates?: Partial<Record<'c' | 'cpp' | 'java' | 'python', string[]>>;
   disableFallback?: boolean;
 }
 
@@ -211,6 +212,64 @@ function readPythonFullVersion(binaryPath: string): string | null {
   } catch {
     return null;
   }
+}
+
+function readJavaVersion(javacPath: string): string | null {
+  try {
+    const out = execFileSync(javacPath, ['-version'], {
+      encoding: 'utf8',
+      timeout: 2500,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    const match = out.match(/(\d+(?:\.\d+){0,2})/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function detectJavaMainClassName(code: string): string {
+  const stripped = (code || '')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\/\/[^\n]*/g, ' ');
+
+  const classHeaderRe =
+    /(?:^|[;}\n])\s*(?:(?:public|private|protected|abstract|final|static|strictfp)\s+)*class\s+([A-Za-z_]\w*)[^{]*\{/g;
+  let publicClass: string | null = null;
+  let firstClass: string | null = null;
+  let m: RegExpExecArray | null;
+
+  while ((m = classHeaderRe.exec(stripped)) !== null) {
+    const name = m[1];
+    if (!firstClass) firstClass = name;
+    if (/\bpublic\b/.test(m[0]) && !publicClass) publicClass = name;
+
+    const openBrace = m.index + m[0].length - 1;
+    let depth = 0;
+    let closeBrace = -1;
+    for (let i = openBrace; i < stripped.length; i++) {
+      if (stripped[i] === '{') depth++;
+      else if (stripped[i] === '}') {
+        depth--;
+        if (depth === 0) {
+          closeBrace = i;
+          break;
+        }
+      }
+    }
+    if (closeBrace !== -1) {
+      const body = stripped.slice(openBrace + 1, closeBrace);
+      if (
+        /\b(?:public\s+static|static\s+public)\s+void\s+main\s*\(\s*String\b/.test(
+          body
+        )
+      ) {
+        return name;
+      }
+    }
+  }
+
+  return publicClass || firstClass || 'Main';
 }
 
 function detectGccFamilyBinary(
@@ -422,10 +481,111 @@ function detectPythonBinary(
   };
 }
 
+function detectJavaBinary(overrides?: ToolchainProbeOverrides): DetectedNativeBinary {
+  const env = overrides?.env || process.env;
+  const envJavacPath = String(env.EXAMFLOW_JAVAC_PATH || '').trim();
+  const envJavaPath = String(env.EXAMFLOW_JAVA_PATH || '').trim();
+  const javaHome = String(env.JAVA_HOME || '').trim();
+
+  let orderedCandidates: string[];
+  if (overrides?.candidates && Array.isArray(overrides.candidates.java)) {
+    orderedCandidates = [...overrides.candidates.java];
+  } else {
+    const defaultCandidates = [
+      ...(javaHome ? [path.join(javaHome, 'bin', 'javac')] : []),
+      '/usr/bin/javac',
+      '/usr/local/bin/javac',
+      '/opt/java/openjdk/bin/javac',
+      ...resolveCandidatesOnPath(['javac'], env.PATH),
+    ];
+    orderedCandidates = [
+      ...(envJavacPath ? [envJavacPath] : []),
+      ...defaultCandidates,
+    ];
+  }
+
+  const seen = new Set<string>();
+  for (const candidate of orderedCandidates) {
+    if (!candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
+    if (!isExecutableAbsoluteFile(candidate)) continue;
+
+    // Pair javac with sibling java runtime (or explicit EXAMFLOW_JAVA_PATH / PATH)
+    const siblingJava = path.join(path.dirname(candidate), 'java');
+    const runtimeCandidates = [
+      ...(envJavaPath ? [envJavaPath] : []),
+      siblingJava,
+      '/usr/bin/java',
+      '/usr/local/bin/java',
+      ...resolveCandidatesOnPath(['java'], env.PATH),
+    ];
+    const resolvedJava = runtimeCandidates.find((p) => isExecutableAbsoluteFile(p));
+    if (!resolvedJava) continue;
+
+    const fullVersion = readJavaVersion(candidate) || '21';
+    const majorMatch = fullVersion.match(/^(\d+)/);
+    const majorNum = majorMatch ? parseInt(majorMatch[1], 10) : 21;
+    const shortVersion = String(majorNum);
+
+    return {
+      available: true,
+      mode: 'native',
+      binaryPath: candidate,
+      runtimePath: resolvedJava,
+      majorVersion: majorNum,
+      fullVersion,
+      shortVersion,
+      standardFlag: null,
+      standardLabel: `OpenJDK ${shortVersion}`,
+      compilerLabel: `OpenJDK ${fullVersion} (Native)`,
+      uiLabel: `Java (OpenJDK ${shortVersion} Native)`,
+      unavailableReason: null,
+    };
+  }
+
+  if (
+    !overrides?.disableFallback &&
+    fs.existsSync(SANDBOX_WORKER_PATH) &&
+    Boolean(process.execPath && isExecutableAbsoluteFile(process.execPath))
+  ) {
+    return {
+      available: true,
+      mode: 'sandbox',
+      binaryPath: SANDBOX_WORKER_PATH,
+      runtimePath: null,
+      majorVersion: 17,
+      fullVersion: '17 (Built-in Sandbox)',
+      shortVersion: '17',
+      standardFlag: null,
+      standardLabel: 'Java 17 (Sandbox)',
+      compilerLabel: 'Java (Built-in Sandbox)',
+      uiLabel: 'Java (Built-in Sandbox)',
+      unavailableReason: null,
+    };
+  }
+
+  return {
+    available: false,
+    mode: 'unavailable',
+    binaryPath: null,
+    runtimePath: null,
+    majorVersion: null,
+    fullVersion: null,
+    shortVersion: null,
+    standardFlag: null,
+    standardLabel: null,
+    compilerLabel: 'Java (Unavailable)',
+    uiLabel: 'Java (Not Installed)',
+    unavailableReason:
+      'Java JDK (javac/java) is not installed on this server runtime and built-in Java sandbox fallback is disabled.',
+  };
+}
+
 let activeProbeOverrides: ToolchainProbeOverrides | undefined;
 let cachedToolchains: {
   c: DetectedNativeBinary;
   cpp: DetectedNativeBinary;
+  java: DetectedNativeBinary;
   python: DetectedNativeBinary;
 } | null = null;
 
@@ -446,6 +606,7 @@ function getDetectedToolchains() {
     cachedToolchains = {
       c: detectGccFamilyBinary('c', activeProbeOverrides),
       cpp: detectGccFamilyBinary('cpp', activeProbeOverrides),
+      java: detectJavaBinary(activeProbeOverrides),
       python: detectPythonBinary(activeProbeOverrides),
     };
   }
@@ -461,12 +622,11 @@ function getNodeRuntimeVersion(): { full: string; major: string; available: bool
 
 const NODE_BASED_COMPILER_LABELS: Partial<Record<ProgrammingLanguage, string>> = {
   javascript: `Node.js ${String(process.versions?.node || '22').split('.')[0]} (Native Runtime)`,
-  typescript: 'TypeScript (Native Runtime)',
   sql: 'SQLite 3 (Native SQL Engine)',
 };
 
 export function getNativeCompilerCapabilities(): CompilerCapabilityInfo[] {
-  const { c, cpp, python } = getDetectedToolchains();
+  const { c, cpp, java, python } = getDetectedToolchains();
   const nodeInfo = getNodeRuntimeVersion();
   return [
     {
@@ -490,6 +650,16 @@ export function getNativeCompilerCapabilities(): CompilerCapabilityInfo[] {
       ...(cpp.unavailableReason ? { unavailableReason: cpp.unavailableReason } : {}),
     },
     {
+      id: 'java',
+      label: java.uiLabel,
+      shortLabel: 'Java',
+      compilerLabel: java.compilerLabel,
+      available: java.available,
+      version: java.fullVersion,
+      standard: java.standardLabel,
+      ...(java.unavailableReason ? { unavailableReason: java.unavailableReason } : {}),
+    },
+    {
       id: 'python',
       label: python.uiLabel,
       shortLabel: 'Python 3',
@@ -509,15 +679,6 @@ export function getNativeCompilerCapabilities(): CompilerCapabilityInfo[] {
       standard: 'ES2024',
     },
     {
-      id: 'typescript',
-      label: 'TypeScript (Native)',
-      shortLabel: 'TypeScript',
-      compilerLabel: NODE_BASED_COMPILER_LABELS.typescript!,
-      available: nodeInfo.available,
-      version: nodeInfo.available ? nodeInfo.full : null,
-      standard: 'TS/ES2024',
-    },
-    {
       id: 'sql',
       label: 'SQL (SQLite Native)',
       shortLabel: 'SQL',
@@ -533,6 +694,7 @@ export function isNativeLanguageSupported(language: ProgrammingLanguage): boolea
   return (
     language === 'c' ||
     language === 'cpp' ||
+    language === 'java' ||
     language === 'python' ||
     Boolean(NODE_BASED_COMPILER_LABELS[language])
   );
@@ -562,6 +724,23 @@ function getCompilerUnavailableReason(language: ProgrammingLanguage): string | n
     }
     return null;
   }
+  if (language === 'java') {
+    const tc = toolchains.java;
+    if (tc.mode === 'sandbox' && tc.available) return null;
+    if (
+      !tc.available ||
+      !tc.binaryPath ||
+      !tc.runtimePath ||
+      !isExecutableAbsoluteFile(tc.binaryPath) ||
+      !isExecutableAbsoluteFile(tc.runtimePath)
+    ) {
+      return (
+        tc.unavailableReason ||
+        'Java JDK (javac/java) is not available on this server runtime.'
+      );
+    }
+    return null;
+  }
   if (language === 'python') {
     const tc = toolchains.python;
     if (tc.mode === 'sandbox' && tc.available) return null;
@@ -580,6 +759,7 @@ function isSandboxFallbackActive(language: ProgrammingLanguage): boolean {
   const toolchains = getDetectedToolchains();
   if (language === 'c') return toolchains.c.mode === 'sandbox' && toolchains.c.available;
   if (language === 'cpp') return toolchains.cpp.mode === 'sandbox' && toolchains.cpp.available;
+  if (language === 'java') return toolchains.java.mode === 'sandbox' && toolchains.java.available;
   if (language === 'python') {
     return toolchains.python.mode === 'sandbox' && toolchains.python.available;
   }
@@ -588,9 +768,9 @@ function isSandboxFallbackActive(language: ProgrammingLanguage): boolean {
 
 function prepareSandboxSource(
   code: string,
-  language: 'c' | 'cpp' | 'python'
+  language: 'c' | 'cpp' | 'java' | 'python'
 ): string {
-  if (language === 'python') return code;
+  if (language === 'python' || language === 'java') return code;
   let normalized = normalizeCStyleMain(code);
   // Strip legacy college Turbo C calls that have no effect in headless stdin/stdout exams
   normalized = normalized
@@ -613,11 +793,18 @@ interface SandboxWorkerRunItem {
 
 async function runSandboxFallbackBatch(
   code: string,
-  language: 'c' | 'cpp' | 'python',
+  language: 'c' | 'cpp' | 'java' | 'python',
   inputs: string[],
   tmpDir: string
 ): Promise<{ compileError: string | null; runs: SandboxWorkerRunItem[] }> {
-  const ext = language === 'python' ? 'py' : language === 'cpp' ? 'cpp' : 'c';
+  const ext =
+    language === 'python'
+      ? 'py'
+      : language === 'java'
+      ? 'java'
+      : language === 'cpp'
+      ? 'cpp'
+      : 'c';
   const srcPath = path.join(tmpDir, `main.${ext}`);
   fs.writeFileSync(srcPath, prepareSandboxSource(code, language), 'utf8');
 
@@ -700,6 +887,7 @@ async function runSandboxFallbackBatch(
 function getCompilerLabel(language: ProgrammingLanguage): string {
   if (language === 'c') return getDetectedToolchains().c.compilerLabel;
   if (language === 'cpp') return getDetectedToolchains().cpp.compilerLabel;
+  if (language === 'java') return getDetectedToolchains().java.compilerLabel;
   if (language === 'python') return getDetectedToolchains().python.compilerLabel;
   return NODE_BASED_COMPILER_LABELS[language] || 'Unsupported Language';
 }
@@ -719,7 +907,7 @@ export function sanitizeSourceCodeUnicode(code: string): string {
 
 function stripAccidentalLanguageHeader(code: string): string {
   return sanitizeSourceCodeUnicode(code).replace(
-    /^\s*(c|cpp|c\+\+|python|python3|javascript|typescript|sql)\s*\r?\n/i,
+    /^\s*(c|cpp|c\+\+|java|python|python3|javascript|sql)\s*\r?\n/i,
     ''
   );
 }
@@ -787,7 +975,25 @@ export function checkSandboxSafety(
         return `Sandbox Security Restriction: ${rule.label} is not allowed during examinations.`;
       }
     }
-  } else if (language === 'javascript' || language === 'typescript') {
+  } else if (language === 'java') {
+    const javaBlocked: Array<{ pattern: RegExp; label: string }> = [
+      { pattern: /\bRuntime\s*\.\s*getRuntime\b/, label: 'Runtime.getRuntime()' },
+      { pattern: /\bProcessBuilder\b/, label: 'ProcessBuilder' },
+      { pattern: /\bjava\s*\.\s*nio\s*\.\s*file\b|\bFiles\s*\./, label: 'java.nio.file filesystem API' },
+      { pattern: /\bjava\s*\.\s*io\s*\.\s*(?:File|FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile)\b/, label: 'java.io file access' },
+      { pattern: /\bnew\s+(?:File|FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile)\s*\(/, label: 'filesystem I/O class' },
+      { pattern: /\bjava\s*\.\s*net\b|\b(?:Socket|ServerSocket|DatagramSocket|HttpURLConnection|URLConnection|HttpClient)\b/, label: 'network socket/HTTP API' },
+      { pattern: /\bnew\s+URL\s*\(/, label: 'URL network API' },
+      { pattern: /\bjava\s*\.\s*lang\s*\.\s*reflect\b|\bClass\s*\.\s*forName\b|\bClassLoader\b|\bMethodHandles\b/, label: 'reflection/classloader API' },
+      { pattern: /\bSystem\s*\.\s*(?:getenv|getProperties|getProperty|setProperty|load|loadLibrary)\s*\(/, label: 'System environment/native library call' },
+      { pattern: /\b(?:ScriptEngineManager|sun\s*\.\s*misc\s*\.\s*Unsafe|jdk\s*\.\s*internal)\b/, label: 'restricted JVM internal API' },
+    ];
+    for (const rule of javaBlocked) {
+      if (rule.pattern.test(code)) {
+        return `Sandbox Security Restriction: ${rule.label} is not allowed during examinations.`;
+      }
+    }
+  } else if (language === 'javascript') {
     const jsBlocked: Array<{ pattern: RegExp; label: string }> = [
       { pattern: /child_process|worker_threads|\bcluster\b|\bnet\b|\bdgram\b|\btls\b|\bhttps?\b|\bhttp2\b|\bdns\b/, label: 'process/network module' },
       { pattern: /\bprocess\s*\.\s*(env|kill|binding|dlopen|mainModule|getBuiltinModule)\b/, label: 'process internals' },
@@ -1498,14 +1704,76 @@ exec(_CODE, _ns, _ns)
     };
   }
 
-  if (language === 'javascript' || language === 'typescript') {
-    const isTs = language === 'typescript';
-    const sourcefile = isTs ? 'main.ts' : 'main.js';
+  if (language === 'java') {
+    const tc = getDetectedToolchains().java;
+    if (!tc.available || !tc.binaryPath || !tc.runtimePath) {
+      return {
+        command: '',
+        args: [],
+        compilerLabel,
+        compileError:
+          tc.unavailableReason ||
+          'Java JDK (javac/java) is not available on this server runtime.',
+      };
+    }
+
+    const mainClassName = detectJavaMainClassName(code);
+    // Strip 'public ' from any class declaration whose name differs from mainClassName
+    // so javac never rejects multi-class or custom-named student files.
+    const preparedJavaSource = code.replace(
+      /\bpublic\s+(class\s+([A-Za-z_]\w*))/g,
+      (full, rest, clsName) => (clsName === mainClassName ? full : rest)
+    );
+    const srcFileName = `${mainClassName}.java`;
+    const srcPath = path.join(tmpDir, srcFileName);
+    fs.writeFileSync(srcPath, preparedJavaSource, 'utf8');
+
+    const compileRes = await runProcessIsolated(
+      tc.binaryPath,
+      ['-encoding', 'UTF-8', srcFileName],
+      {
+        cwd: tmpDir,
+        stdin: '',
+        timeoutMs: COMPILE_TIMEOUT_MS,
+      }
+    );
+
+    if (compileRes.timedOut) {
+      return {
+        command: tc.runtimePath,
+        args: ['-Xmx128m', '-XX:+UseSerialGC', mainClassName],
+        compilerLabel,
+        compileError: 'Java compilation timed out after 8 seconds.',
+      };
+    }
+
+    if (compileRes.exitCode !== 0) {
+      const errText = sanitizeCompilerOutput(
+        compileRes.stderr || compileRes.stdout || 'Java compilation failed.',
+        tmpDir
+      );
+      return {
+        command: tc.runtimePath,
+        args: ['-Xmx128m', '-XX:+UseSerialGC', mainClassName],
+        compilerLabel,
+        compileError: errText,
+      };
+    }
+
+    return {
+      command: tc.runtimePath,
+      args: ['-Xmx128m', '-XX:+UseSerialGC', mainClassName],
+      compilerLabel,
+    };
+  }
+
+  if (language === 'javascript') {
+    const sourcefile = 'main.js';
     let compiledBody = '';
     try {
       const { transform: esbuildTransform } = await import('esbuild');
       const transformed = await esbuildTransform(code, {
-        loader: isTs ? 'ts' : 'js',
+        loader: 'js',
         format: 'cjs',
         target: 'node22',
         sourcefile,
@@ -1705,7 +1973,7 @@ try {
     command: '',
     args: [],
     compilerLabel,
-    compileError: `Native compiler is not available for "${language}". Supported native compilers: C, C++, Python 3, JavaScript, TypeScript, and SQL.`,
+    compileError: `Native compiler is not available for "${language}". Supported native compilers: C, C++, Java, Python 3, JavaScript, and SQL.`,
   };
 }
 
@@ -1734,7 +2002,7 @@ export async function runCodeWithCustomInput(
   }
 
   if (!isNativeLanguageSupported(language)) {
-    const errMsg = `Native compiler is not available for "${language}". Supported native compilers: C, C++, Python 3, JavaScript, TypeScript, and SQL.`;
+    const errMsg = `Native compiler is not available for "${language}". Supported native compilers: C, C++, Java, Python 3, JavaScript, and SQL.`;
     return {
       ok: true,
       compiled: false,
@@ -1781,7 +2049,7 @@ export async function runCodeWithCustomInput(
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ef-run-'));
   try {
     if (
-      (language === 'c' || language === 'cpp' || language === 'python') &&
+      (language === 'c' || language === 'cpp' || language === 'java' || language === 'python') &&
       isSandboxFallbackActive(language)
     ) {
       const stdinStr = normalizeStdinForExecution(customInput);
@@ -1932,7 +2200,7 @@ export async function runCodeAgainstTestCases(
   }
 
   if (!isNativeLanguageSupported(language)) {
-    const errMsg = `Native compiler is not available for "${language}". Supported native compilers: C, C++, Python 3, JavaScript, TypeScript, and SQL.`;
+    const errMsg = `Native compiler is not available for "${language}". Supported native compilers: C, C++, Java, Python 3, JavaScript, and SQL.`;
     return {
       ok: true,
       compiled: false,
@@ -2009,7 +2277,7 @@ export async function runCodeAgainstTestCases(
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ef-run-'));
   try {
     if (
-      (language === 'c' || language === 'cpp' || language === 'python') &&
+      (language === 'c' || language === 'cpp' || language === 'java' || language === 'python') &&
       isSandboxFallbackActive(language)
     ) {
       const inputs =

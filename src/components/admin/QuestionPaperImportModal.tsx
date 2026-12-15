@@ -643,7 +643,7 @@ export const QuestionPaperImportModal: React.FC<
                 rows={9}
                 value={rawPasteText}
                 onChange={(e) => setRawPasteText(e.target.value)}
-                placeholder={`Paste 50+ numbered MCQs, descriptive questions, or C/C++/Python/JS/TS/SQL programs at once...\nExample:\n1. What is the time complexity of binary search?\nA) O(n)\nB) O(log n)\nC) O(n log n)\nD) O(1)\nAnswer: B`}
+                placeholder={`Paste 50+ numbered MCQs, descriptive questions, or C/C++/Java/Python/JS/SQL programs at once...\nExample:\n1. What is the time complexity of binary search?\nA) O(n)\nB) O(log n)\nC) O(n log n)\nD) O(1)\nAnswer: B`}
                 className="w-full p-3.5 rounded-2xl border border-slate-200 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-600"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">

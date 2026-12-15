@@ -167,7 +167,7 @@ export function calculateGradeSummary(
 export function executeJavascriptCode(
   code: string,
   input: string,
-  timeoutMs: number = 2000
+  _timeoutMs: number = 2000
 ): { output: string; error?: string } {
   try {
     // Intercept console.log

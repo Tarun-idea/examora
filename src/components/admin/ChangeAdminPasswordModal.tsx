@@ -25,8 +25,7 @@ export const ChangeAdminPasswordModal: React.FC<ChangeAdminPasswordModalProps> =
   isOpen,
   onClose,
 }) => {
-  const defaultAdminEmail =
-    examStore.getState().settings.adminEmail || 'tarunkumarv2008@gmail.com';
+  const defaultAdminEmail = examStore.getState().settings.adminEmail || '';
 
   const [mode, setMode] = useState<'password' | 'otp'>('password');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -50,9 +49,7 @@ export const ChangeAdminPasswordModal: React.FC<ChangeAdminPasswordModalProps> =
 
   useEffect(() => {
     if (!isOpen) return;
-    setOtpEmail(
-      examStore.getState().settings.adminEmail || 'tarunkumarv2008@gmail.com'
-    );
+    setOtpEmail(examStore.getState().settings.adminEmail || '');
     examStore
       .fetchAdminAuthStatus()
       .then((status) => {

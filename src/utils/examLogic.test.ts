@@ -1167,12 +1167,24 @@ test('Student scrypt password hashing, signed student sessions, URL sanitization
       id: 'stu-001',
       studentId: '001',
       email: '001@student.edu',
+      sessionVersion: 3,
     });
     assert.ok(stuToken.startsWith('stu.'));
     const verified = auth.verifyStudentSessionToken(stuToken);
     assert.ok(verified);
     assert.equal(verified.id, 'stu-001');
     assert.equal(verified.studentId, '001');
+    assert.equal(verified.sessionVersion, 3);
+
+    // Default sessionVersion falls back to 1 when omitted
+    const stuTokenV1 = auth.issueStudentSessionToken({
+      id: 'stu-002',
+      studentId: '002',
+      email: '002@student.edu',
+    });
+    const verifiedV1 = auth.verifyStudentSessionToken(stuTokenV1);
+    assert.ok(verifiedV1);
+    assert.equal(verifiedV1.sessionVersion, 1);
 
     // Tampered signature must fail
     const tampered = `${stuToken.slice(0, -4)}AAAA`;
@@ -1314,11 +1326,15 @@ test('serverCodeRunner natively executes SQL via Node SQLite and rejects non-nat
 
   assert.deepEqual(
     NATIVE_COMPILER_LANGUAGES.map((l) => l.id),
-    ['c', 'cpp', 'python', 'javascript', 'typescript', 'sql']
+    ['c', 'cpp', 'java', 'python', 'javascript', 'sql']
   );
   assert.equal(normalizeToNativeLanguage('python'), 'python');
-  assert.equal(normalizeToNativeLanguage('java'), 'c');
+  assert.equal(normalizeToNativeLanguage('java'), 'java');
+  assert.equal(normalizeToNativeLanguage('typescript'), 'javascript');
+  assert.equal(normalizeToNativeLanguage('ts'), 'javascript');
+  assert.equal(normalizeToNativeLanguage('rust'), 'c');
   assert.ok(getLanguageDisplayLabel('sql').includes('SQL'));
+  assert.ok(getLanguageDisplayLabel('java').includes('Java'));
 
   // 1. SQL with DDL/DML setup in stdin
   const sqlRes = await runCodeAgainstTestCases(
@@ -1359,13 +1375,13 @@ test('serverCodeRunner natively executes SQL via Node SQLite and rejects non-nat
   assert.equal(sqlSum.stdout, '60');
 
   // 3. Unsupported non-native language returns clear error (no silent simulation)
-  const javaRes = await runCodeWithCustomInput(
-    `public class Main { public static void main(String[] args) {} }`,
-    'java',
+  const rustRes = await runCodeWithCustomInput(
+    `fn main() { println!("hello"); }`,
+    'rust',
     ''
   );
-  assert.equal(javaRes.compiled, false);
-  assert.ok(javaRes.compilationError?.includes('Native compiler is not available'));
+  assert.equal(rustRes.compiled, false);
+  assert.ok(rustRes.compilationError?.includes('Native compiler is not available'));
 });
 
 test('parseQuestionsFromText cleanly parses 50 pasted questions at once without mis-splitting MCQ options', () => {
@@ -2413,5 +2429,273 @@ test('examStore manages faculty CRUD, bumps sessionVersion on password reset/dea
   assert.ok(examStore.getState().deletedIds?.includes(created.id));
 });
 
+test('escapeCsvCell neutralizes spreadsheet formula prefixes and sanitizeClientUrl blocks unsafe schemes', async () => {
+  const { escapeCsvCell, sanitizeClientUrl } = await import('./csvSafe.ts');
+
+  assert.equal(escapeCsvCell('=CMD("calc")'), `"'=CMD(""calc"")"`);
+  assert.equal(escapeCsvCell('+2+3'), `"'` + `+2+3"`);
+  assert.equal(escapeCsvCell('-10'), `"'` + `-10"`);
+  assert.equal(escapeCsvCell('@SUM(A1:A2)'), `"'@SUM(A1:A2)"`);
+  assert.equal(escapeCsvCell('  =HYPERLINK("http://evil")'), `"'  =HYPERLINK(""http://evil"")"`);
+  assert.equal(escapeCsvCell('Normal "Quoted", Cell'), `"Normal ""Quoted"", Cell"`);
+  assert.equal(escapeCsvCell(null), '""');
+  assert.equal(escapeCsvCell(98.5), '"98.5"');
+
+  assert.equal(sanitizeClientUrl('https://panimalar.ac.in/portal'), 'https://panimalar.ac.in/portal');
+  assert.equal(sanitizeClientUrl('http://example.com'), 'http://example.com/');
+  assert.equal(sanitizeClientUrl('/assets/panimalar-crest.png'), '/assets/panimalar-crest.png');
+  assert.equal(sanitizeClientUrl('panimalar.ac.in'), 'https://panimalar.ac.in/');
+  assert.equal(sanitizeClientUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeClientUrl('data:text/html,<script>alert(1)</script>'), '');
+  assert.equal(sanitizeClientUrl('//evil.example/phish'), '');
+  assert.equal(sanitizeClientUrl(''), '');
+});
+
+test('serverPrivacy blocks Facebook/Instagram previewers, search crawlers, scanners, and enforces optional country allowlists', async () => {
+  const {
+    checkBlockedBotUserAgent,
+    isSocialMediaReferrer,
+    normalizeCountryCodeList,
+    evaluateCountryAccess,
+  } = await import('../../serverPrivacy.ts');
+
+  // Social link previewers (Facebook, Instagram, Meta, WhatsApp, Twitter) are blocked
+  assert.deepEqual(
+    checkBlockedBotUserAgent('facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)'),
+    { blocked: true, reason: 'social-preview-bot' }
+  );
+  assert.deepEqual(
+    checkBlockedBotUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Instagram 301.0.0.21.111'),
+    { blocked: true, reason: 'social-preview-bot' }
+  );
+  assert.deepEqual(
+    checkBlockedBotUserAgent('meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)'),
+    { blocked: true, reason: 'social-preview-bot' }
+  );
+
+  // Search crawlers & scanners are blocked
+  assert.deepEqual(
+    checkBlockedBotUserAgent('Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'),
+    { blocked: true, reason: 'search-crawler' }
+  );
+  assert.deepEqual(
+    checkBlockedBotUserAgent('sqlmap/1.7.11#stable'),
+    { blocked: true, reason: 'scanner-bot' }
+  );
+
+  // Normal desktop & mobile browsers remain allowed
+  assert.deepEqual(
+    checkBlockedBotUserAgent(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+    ),
+    { blocked: false }
+  );
+
+  // Social referrers detected accurately
+  assert.equal(isSocialMediaReferrer('https://l.instagram.com/'), true);
+  assert.equal(isSocialMediaReferrer('https://lm.facebook.com/l.php?u=test'), true);
+  assert.equal(isSocialMediaReferrer('https://panimalar.ac.in/portal'), false);
+  assert.equal(isSocialMediaReferrer(''), false);
+
+  // Country code normalization & geo allowlist enforcement
+  assert.deepEqual(normalizeCountryCodeList('in, us, IN, bad, 123'), ['IN', 'US']);
+  assert.deepEqual(
+    evaluateCountryAccess({
+      enforce: true,
+      allowedCountries: ['IN'],
+      headers: { 'x-appengine-country': 'IN' },
+    }),
+    { allowed: true, detectedCountry: 'IN' }
+  );
+  assert.deepEqual(
+    evaluateCountryAccess({
+      enforce: true,
+      allowedCountries: ['IN'],
+      headers: { 'cf-ipcountry': 'US' },
+    }),
+    { allowed: false, detectedCountry: 'US' }
+  );
+  // Missing proxy country header stays allowed so local/preview admin access is never locked out
+  assert.deepEqual(
+    evaluateCountryAccess({
+      enforce: true,
+      allowedCountries: ['IN'],
+      headers: {},
+    }),
+    { allowed: true, detectedCountry: null }
+  );
+  assert.deepEqual(
+    evaluateCountryAccess({
+      enforce: false,
+      allowedCountries: ['IN'],
+      headers: { 'cf-ipcountry': 'DE' },
+    }),
+    { allowed: true, detectedCountry: 'DE' }
+  );
+});
+
+test('serverCodeRunner executes Java with Scanner, BufferedReader, custom class names, collections, and integer math', async () => {
+  const {
+    getNativeCompilerCapabilities,
+    runCodeWithCustomInput,
+    runCodeAgainstTestCases,
+    detectJavaMainClassName,
+    checkSandboxSafety,
+  } = await import('../../serverCodeRunner.ts');
+
+  // 1. Capabilities include Java and no longer expose TypeScript
+  const caps = getNativeCompilerCapabilities();
+  const capIds = caps.map((c) => c.id);
+  assert.deepEqual(capIds, ['c', 'cpp', 'java', 'python', 'javascript', 'sql']);
+  const javaCap = caps.find((c) => c.id === 'java');
+  assert.ok(javaCap && javaCap.available === true);
+
+  // 2. Main class auto-detection works for arbitrary class names & multi-class files
+  assert.equal(
+    detectJavaMainClassName(`
+      class Helper { int x; }
+      public class Solution {
+        public static void main(String[] args) {}
+      }
+    `),
+    'Solution'
+  );
+
+  // 3. Scanner + test-case grading with hidden test case redaction
+  const scannerCode = `
+    import java.util.Scanner;
+    public class Solution {
+      public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        int n = sc.nextInt();
+        int rev = 0;
+        while (n > 0) {
+          rev = rev * 10 + (n % 10);
+          n /= 10;
+        }
+        System.out.println(rev);
+      }
+    }
+  `;
+  const gradeRes = await runCodeAgainstTestCases(
+    scannerCode,
+    'java',
+    [
+      { id: 'j1', input: '1234', expectedOutput: '4321', isHidden: false },
+      { id: 'j2', input: '905', expectedOutput: '509', isHidden: true },
+    ],
+    10,
+    true
+  );
+  assert.equal(gradeRes.compiled, true);
+  assert.equal(gradeRes.passedCount, 2);
+  assert.equal(gradeRes.awardedMarks, 10);
+  assert.equal(gradeRes.results[1].input, 'Hidden');
+
+  // 4. BufferedReader + InputStreamReader + StringTokenizer + Arrays.sort + printf
+  const brCode = `
+    import java.io.*;
+    import java.util.*;
+    class FastReaderApp {
+      public static void main(String[] args) throws Exception {
+        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
+        int n = Integer.parseInt(br.readLine().trim());
+        StringTokenizer st = new StringTokenizer(br.readLine());
+        int[] arr = new int[n];
+        int sum = 0;
+        for (int i = 0; i < n; i++) {
+          arr[i] = Integer.parseInt(st.nextToken());
+          sum += arr[i];
+        }
+        Arrays.sort(arr);
+        double avg = (double) sum / n;
+        System.out.printf("%d %.2f\\n", arr[n - 1], avg);
+      }
+    }
+  `;
+  const brRes = await runCodeWithCustomInput(brCode, 'java', '4\n10 2 35 13');
+  assert.equal(brRes.compiled, true);
+  assert.equal(brRes.exitCode, 0);
+  assert.equal(brRes.stdout.trim(), '35 15.00');
+
+  // 5. Collections (HashMap, ArrayList, StringBuilder) + static helper recursion
+  const colCode = `
+    import java.util.*;
+    public class WordStats {
+      static int fib(int n) {
+        if (n <= 1) return n;
+        return fib(n - 1) + fib(n - 2);
+      }
+      public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        String word = sc.next();
+        int k = sc.nextInt();
+        HashMap<Character, Integer> freq = new HashMap<>();
+        for (char c : word.toCharArray()) {
+          freq.put(c, freq.getOrDefault(c, 0) + 1);
+        }
+        StringBuilder sb = new StringBuilder(word);
+        System.out.println(sb.reverse().toString() + " " + freq.get('a') + " " + fib(k));
+      }
+    }
+  `;
+  const colRes = await runCodeWithCustomInput(colCode, 'java', 'banana 7');
+  assert.equal(colRes.compiled, true);
+  assert.equal(colRes.exitCode, 0);
+  assert.equal(colRes.stdout.trim(), 'ananab 3 13');
+
+  // 6. Compilation error reported cleanly when main() is missing
+  const badRes = await runCodeWithCustomInput(
+    `public class Broken { void hello() { System.out.println("hi"); } }`,
+    'java',
+    ''
+  );
+  assert.equal(badRes.compiled, false);
+  assert.ok(badRes.compilationError && /main/i.test(badRes.compilationError));
+
+  // 7. Security guard blocks Java host/process/file/network/reflection escapes
+  assert.ok(
+    checkSandboxSafety(
+      `class Hack { public static void main(String[] a) throws Exception { Runtime.getRuntime().exec("ls"); } }`,
+      'java'
+    )?.includes('Sandbox Security Restriction')
+  );
+  assert.ok(
+    checkSandboxSafety(
+      `import java.io.File; class Hack { public static void main(String[] a) { new File("/etc/passwd"); } }`,
+      'java'
+    )?.includes('Sandbox Security Restriction')
+  );
+  assert.ok(
+    checkSandboxSafety(
+      `import java.net.Socket; class Hack { public static void main(String[] a) {} }`,
+      'java'
+    )?.includes('Sandbox Security Restriction')
+  );
+  assert.ok(
+    checkSandboxSafety(
+      `class Hack { public static void main(String[] a) { System.getenv("SECRET"); } }`,
+      'java'
+    )?.includes('Sandbox Security Restriction')
+  );
+});
+
+test('questionPaperParser migrates legacy TypeScript tags to JavaScript and preserves Java questions', () => {
+  const samplePaper = `
+1. [Programming] [10 Marks] [Language: typescript] Write a program to double an input number.
+Sample Input: 5
+Sample Output: 10
+
+2. [Programming] [15 Marks] [Language: java] Write a Java program to print the square of a number.
+Sample Input: 4
+Sample Output: 16
+`;
+  const parsed = parseQuestionsFromText(samplePaper);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].type, 'programming');
+  assert.equal(parsed[0].programmingLanguage, 'javascript');
+  assert.equal(parsed[1].type, 'programming');
+  assert.equal(parsed[1].programmingLanguage, 'java');
+});
 
 

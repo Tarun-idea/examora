@@ -403,16 +403,16 @@ print(json.dumps({"sum": sum(nums), "mean": int(statistics.mean(nums))}))`,
   assert.notEqual(jsEscape.exitCode, 0);
   assert.match(jsEscape.stderr || '', /ERR_ACCESS_DENIED|restricted/i);
 
-  // 3. TypeScript: lowercase input + shadowing + types
-  const tsLowerInput = await runCodeAgainstTestCases(
-    `const nums: number[] = input.trim().split(/\\s+/).map(Number);\nconsole.log(nums[0] + nums[1]);`,
-    'typescript',
-    [{ id: 'ts-1', input: '19 23', expectedOutput: '42', isHidden: false }],
+  // 3. Java: auto-detected main class + Scanner execution
+  const javaScanner = await runCodeAgainstTestCases(
+    `import java.util.*;\npublic class Solution {\n  public static void main(String[] args) {\n    Scanner sc = new Scanner(System.in);\n    System.out.println(sc.nextInt() + sc.nextInt());\n  }\n}`,
+    'java',
+    [{ id: 'java-1', input: '19 23', expectedOutput: '42', isHidden: false }],
     10,
     false
   );
-  assert.equal(tsLowerInput.compiled, true, tsLowerInput.compilationError);
-  assert.equal(tsLowerInput.passedCount, 1, JSON.stringify(tsLowerInput.results));
+  assert.equal(javaScanner.compiled, true, javaScanner.compilationError);
+  assert.equal(javaScanner.passedCount, 1, JSON.stringify(javaScanner.results));
 
   // 4. C++ STL std::remove() must NOT trigger false-positive filesystem restriction
   const cppStdRemove = await runCodeAgainstTestCases(
@@ -512,6 +512,76 @@ test('Security hardening: JS/TS blocks obfuscated network/module bypasses and Py
   } finally {
     resetDetectedToolchainsCache();
   }
+});
+
+test('Java sandbox regression: literal String.replace, integer division edge cases, and subclass member inheritance', async () => {
+  resetDetectedToolchainsCache();
+
+  // 1. String.replace must treat '.' and '+' as literals (not regex), while replaceAll uses regex
+  const replaceRes = await runCodeWithCustomInput(
+    `public class Main {
+      public static void main(String[] args) {
+        System.out.println("a.b.c".replace(".", "-"));
+        System.out.println("a+b+c".replace("+", "*"));
+        System.out.println("item123and45".replaceAll("[0-9]+", "#"));
+      }
+    }`,
+    'java',
+    ''
+  );
+  assert.equal(replaceRes.compiled, true, replaceRes.compilationError);
+  assert.equal(replaceRes.exitCode, 0, replaceRes.stderr);
+  assert.equal(replaceRes.stdout.trim(), 'a-b-c\na*b*c\nitem#and#');
+
+  // 2. Integer division on int[] elements, /=, literal-only division, .length/.size(), while preserving (double) & float literals
+  const divRes = await runCodeWithCustomInput(
+    `import java.util.*;
+    public class Main {
+      public static void main(String[] args) {
+        int[] a = {7, 9, 11};
+        a[1] /= 2;
+        String s = "hello";
+        ArrayList<Integer> list = new ArrayList<>();
+        list.add(1); list.add(2); list.add(3); list.add(4); list.add(5);
+        int sum = 5, n = 2;
+        double avg = (double) sum / n;
+        System.out.println((a[0] / 2) + " " + a[1] + " " + (a[2] / 3) + " " + (7 / 2) + " " + (7 / 2.0) + " " + (a.length / 2) + " " + (s.length() / 2) + " " + (list.size() / 2) + " " + avg);
+      }
+    }`,
+    'java',
+    ''
+  );
+  assert.equal(divRes.compiled, true, divRes.compilationError);
+  assert.equal(divRes.exitCode, 0, divRes.stderr);
+  assert.equal(divRes.stdout.trim(), '3 4 3 3 3.5 1 2 2 2.5');
+
+  // 3. Subclass bare access to inherited parent fields and methods (single and multi-level extends)
+  const inheritRes = await runCodeWithCustomInput(
+    `class Animal {
+      String name;
+      Animal(String name) { this.name = name; }
+      String tag() { return "[" + name + "]"; }
+    }
+    class Dog extends Animal {
+      Dog(String name) { super(name); }
+      String speak() { return name + ":woof " + tag(); }
+    }
+    class Puppy extends Dog {
+      Puppy(String name) { super(name); }
+      String yip() { return name + ":yip " + tag(); }
+    }
+    public class Main {
+      public static void main(String[] args) {
+        Puppy p = new Puppy("Rex");
+        System.out.println(p.speak() + " | " + p.yip());
+      }
+    }`,
+    'java',
+    ''
+  );
+  assert.equal(inheritRes.compiled, true, inheritRes.compilationError);
+  assert.equal(inheritRes.exitCode, 0, inheritRes.stderr);
+  assert.equal(inheritRes.stdout.trim(), 'Rex:woof [Rex] | Rex:yip [Rex]');
 });
 
 

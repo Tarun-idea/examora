@@ -366,7 +366,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 max-w-2xl leading-relaxed">
                   {isDatasetEmpty
-                    ? 'After a container restart or snapshot rollback, local disk storage starts empty. Sign in with your Admin Google account (tarunkumarv2008@gmail.com) to pull your saved students, exams, questions, attempts, and certificates from Firestore Cloud Backup, or import a JSON backup file.'
+                    ? 'After a container restart or snapshot rollback, local disk storage starts empty. Sign in with your authorized Administrator Google account to pull your saved students, exams, questions, attempts, and certificates from Firestore Cloud Backup, or import a JSON backup file.'
                     : 'Your restored records are now synced with the server and will automatically mirror to Firestore Cloud whenever Google Cloud Sync is connected.'}
                 </p>
               </div>
@@ -908,7 +908,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="flex items-center gap-2">
               <Activity className="w-4 h-4 text-violet-600 dark:text-purple-400" />
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Recent Activity
+                {isFaculty ? 'Recent Scoped Submissions' : 'Recent Activity'}
               </h2>
             </div>
             <button
@@ -921,7 +921,85 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="divide-y divide-[#EFECE6] dark:divide-purple-500/15">
-            {state.activities.length > 0 ? (
+            {isFaculty ? (
+              state.attempts.length > 0 ? (
+                [...state.attempts]
+                  .sort(
+                    (a, b) =>
+                      new Date(b.submittedAt || 0).getTime() -
+                      new Date(a.submittedAt || 0).getTime()
+                  )
+                  .slice(0, 5)
+                  .map((att) => {
+                    const student = state.students.find(
+                      (s) => s.id === att.studentId
+                    );
+                    const exam = state.exams.find((e) => e.id === att.examId);
+                    const isPending = att.status === 'submitted';
+                    return (
+                      <button
+                        key={att.id}
+                        type="button"
+                        onClick={() => onNavigate('admin-evaluations')}
+                        className="w-full py-3 flex items-center justify-between gap-3 text-left text-xs hover:bg-[#FAF9F7] dark:hover:bg-[#141842]/70 rounded-lg px-1.5 -mx-1.5 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                              isPending
+                                ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                                : att.passed
+                                ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                : 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400'
+                            }`}
+                          >
+                            {isPending ? (
+                              <ClipboardCheck className="w-3.5 h-3.5" />
+                            ) : att.passed ? (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            ) : (
+                              <AlertCircle className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              {student?.name || att.studentId}
+                              {student?.section ? ` · Sec ${student.section}` : ''}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {exam?.title || 'Assessment'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                            {Math.round(att.percentage)}%
+                          </div>
+                          <div
+                            className={`text-[10px] font-bold ${
+                              isPending
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : att.passed
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {isPending
+                              ? 'Review'
+                              : att.passed
+                              ? 'Passed'
+                              : 'Below Pass'}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+              ) : (
+                <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No submissions recorded yet for your assigned subjects and sections.
+                </div>
+              )
+            ) : state.activities.length > 0 ? (
               state.activities.slice(0, 5).map((act) => (
                 <div
                   key={act.id}

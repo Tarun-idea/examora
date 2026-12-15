@@ -4,7 +4,6 @@ export type ProgrammingLanguage =
   | 'cpp'
   | 'java'
   | 'javascript'
-  | 'typescript'
   | 'csharp'
   | 'go'
   | 'rust'
@@ -18,9 +17,8 @@ export const PROGRAMMING_LANGUAGES: {
   { id: 'python', label: 'Python 3 (3.11)', shortLabel: 'Python' },
   { id: 'c', label: 'C (GCC · C23 Standard)', shortLabel: 'C' },
   { id: 'cpp', label: 'C++ (G++ · C++23 Standard)', shortLabel: 'C++' },
-  { id: 'java', label: 'Java (OpenJDK 21)', shortLabel: 'Java' },
+  { id: 'java', label: 'Java (OpenJDK / Sandbox)', shortLabel: 'Java' },
   { id: 'javascript', label: 'JavaScript (Node.js 22)', shortLabel: 'JavaScript' },
-  { id: 'typescript', label: 'TypeScript (Native)', shortLabel: 'TypeScript' },
   { id: 'csharp', label: 'C# (.NET 8)', shortLabel: 'C#' },
   { id: 'go', label: 'Go (Golang 1.22)', shortLabel: 'Go' },
   { id: 'rust', label: 'Rust (Edition 2021)', shortLabel: 'Rust' },
@@ -38,9 +36,9 @@ export const NATIVE_COMPILER_LANGUAGES: {
 }[] = [
   { id: 'c', label: 'C (GCC · C23 Native)', shortLabel: 'C' },
   { id: 'cpp', label: 'C++ (G++ · C++23 Native)', shortLabel: 'C++' },
+  { id: 'java', label: 'Java (OpenJDK / Sandbox)', shortLabel: 'Java' },
   { id: 'python', label: 'Python 3 (3.11 Native)', shortLabel: 'Python 3' },
   { id: 'javascript', label: 'JavaScript (Node.js 22)', shortLabel: 'JavaScript' },
-  { id: 'typescript', label: 'TypeScript (Native)', shortLabel: 'TypeScript' },
   { id: 'sql', label: 'SQL (SQLite Native)', shortLabel: 'SQL' },
 ];
 
@@ -75,12 +73,15 @@ const LANGUAGE_ALIASES: Record<string, ProgrammingLanguage> = {
   cxx: 'cpp',
   'g++': 'cpp',
   gcc: 'c',
+  jdk: 'java',
+  openjdk: 'java',
   py: 'python',
   python3: 'python',
   js: 'javascript',
   node: 'javascript',
   nodejs: 'javascript',
-  ts: 'typescript',
+  ts: 'javascript',
+  typescript: 'javascript',
   sqlite: 'sql',
   sqlite3: 'sql',
   mysql: 'sql',
@@ -111,7 +112,6 @@ export const STARTER_CODE_TEMPLATES: Record<ProgrammingLanguage, string> = {
   cpp: `#include <iostream>\nusing namespace std;\n\nint main() {\n    // Write your C++ solution here\n    \n    return 0;\n}`,
   java: `import java.util.Scanner;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // TODO: Read input using Scanner and print the output\n        \n    }\n}`,
   javascript: `// Read from INPUT string and log output using console.log()\nconst lines = INPUT.trim().split(/\\s+/);\n// TODO: Implement your solution here\n`,
-  typescript: `// Read from INPUT string and log output using console.log()\nconst lines: string[] = INPUT.trim().split(/\\s+/);\n// TODO: Implement your solution here\n`,
   csharp: `using System;\n\nclass Program {\n    static void Main() {\n        // TODO: Read input from Console.ReadLine() and print result\n        \n    }\n}`,
   go: `package main\nimport "fmt"\n\nfunc main() {\n    // TODO: Read input using fmt.Scan and print output using fmt.Println\n    \n}`,
   rust: `use std::io;\n\nfn main() {\n    // TODO: Read from standard input and print result\n    \n}`,
@@ -325,14 +325,9 @@ function executeSandboxedCode(
           .join('\n')
           .trim();
 
-  // 1. JavaScript / TypeScript guarded local sandbox evaluation
-  if (language === 'javascript' || language === 'typescript') {
-    const cleanJs =
-      language === 'typescript'
-        ? code
-            .replace(/:\s*(number|string|boolean|any)(\[\])?/g, '')
-            .replace(/<[^>]+>/g, '')
-        : code;
+  // 1. JavaScript guarded local sandbox evaluation
+  if (language === 'javascript') {
+    const cleanJs = code;
     const forbiddenClientJsPattern =
       /\b(?:window|document|globalThis|self|top|parent|frames|fetch|XMLHttpRequest|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|caches|cookie|location|navigator|history|alert|confirm|prompt|Function|eval|constructor|__proto__|prototype|process|require|import|child_process|fs|Buffer|setTimeout|setInterval)\b/;
     if (forbiddenClientJsPattern.test(cleanJs)) {

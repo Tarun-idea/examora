@@ -286,9 +286,9 @@ export const CertificateManagement: React.FC = () => {
       certificateNumber:
         latestCert?.certificateNumber || 'EF-2026-OFFICIAL-001',
       studentName:
-        latestCert?.studentName || firstStudent?.name || 'Tarunkumar V',
+        latestCert?.studentName || firstStudent?.name || 'Sample Candidate',
       studentRegId:
-        latestCert?.studentRegId || firstStudent?.studentId || '2025',
+        latestCert?.studentRegId || firstStudent?.studentId || 'REG-2026-001',
       section:
         selectedItem?.section ||
         normalizeSectionLabel(firstStudent?.section) ||
@@ -585,7 +585,7 @@ export const CertificateManagement: React.FC = () => {
           <button
             type="button"
             onClick={() => setBannerMessage(null)}
-            className="text-xs font-bold text-cyan-300 hover:text-white underline cursor-pointer"
+            className="text-xs font-bold text-violet-700 dark:text-cyan-300 hover:text-violet-950 dark:hover:text-white underline cursor-pointer"
           >
             Dismiss
           </button>
@@ -798,7 +798,7 @@ export const CertificateManagement: React.FC = () => {
                   className={`py-2 px-3 rounded-xl text-xs font-bold capitalize border transition-all cursor-pointer ${
                     accentTheme === t
                       ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white border-purple-400 shadow-[0_0_15px_rgba(124,58,237,0.45)]'
-                      : 'bg-[#141946] text-slate-200 border-purple-500/35 hover:bg-[#1C225C] hover:text-white'
+                      : 'bg-slate-100 dark:bg-[#141946] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-purple-500/35 hover:bg-slate-200 dark:hover:bg-[#1C225C] hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {t}
@@ -925,7 +925,7 @@ export const CertificateManagement: React.FC = () => {
                     {/* Top-Center Pill Badge (No small logo below it) */}
                     <div className="sm:col-span-7 flex sm:justify-start justify-center sm:pl-4 pt-1">
                       <span
-                        className={`px-4 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${previewPalette.badge}`}
+                        className={`ml-[150px] px-4 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${previewPalette.badge}`}
                       >
                         {headerBadgeText}
                       </span>

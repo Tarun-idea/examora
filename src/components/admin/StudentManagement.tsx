@@ -23,6 +23,7 @@ import {
   parseStudentBulkImportText,
   SAMPLE_STUDENT_IMPORT_CSV,
 } from '../../utils/studentImport.ts';
+import { escapeCsvCell } from '../../utils/csvSafe.ts';
 
 export const StudentManagement: React.FC = () => {
   const state = examStore.getState();
@@ -40,6 +41,7 @@ export const StudentManagement: React.FC = () => {
     useState<boolean>(false);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<string | null>(null);
 
   // Student form fields (shared by Add & Edit Modal)
   const [studentId, setStudentId] = useState<string>('');
@@ -252,9 +254,18 @@ export const StudentManagement: React.FC = () => {
     const header =
       'Student ID,Full Name,Email,Department,Year,Section,Status\n';
     const rows = filteredStudents
-      .map(
-        (s) =>
-          `"${s.studentId}","${s.name}","${s.email}","${s.department}","${s.year}","${normalizeSection(s.section || 'A')}","${s.status}"`
+      .map((s) =>
+        [
+          s.studentId,
+          s.name,
+          s.email,
+          s.department,
+          s.year,
+          normalizeSection(s.section || 'A'),
+          s.status,
+        ]
+          .map(escapeCsvCell)
+          .join(',')
       )
       .join('\n');
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
@@ -469,20 +480,40 @@ export const StudentManagement: React.FC = () => {
                             {stu.status === 'Active' ? 'Deactivate' : 'Activate'}
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              examStore.deleteStudent(stu.id);
-                              setBannerMsg(
-                                `Deleted student ${stu.name} (${stu.studentId}) from the list.`
-                              );
-                            }}
-                            title={`Delete ${stu.name}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/20 dark:hover:bg-rose-500/35 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 dark:hover:text-white text-xs font-bold cursor-pointer transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Delete
-                          </button>
+                          {confirmDeleteStudentId === stu.id ? (
+                            <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-500/40 rounded-lg px-1.5 py-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  examStore.deleteStudent(stu.id);
+                                  setConfirmDeleteStudentId(null);
+                                  setBannerMsg(
+                                    `Deleted student ${stu.name} (${stu.studentId}) from the list.`
+                                  );
+                                }}
+                                className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteStudentId(null)}
+                                className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition-colors cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteStudentId(stu.id)}
+                              title={`Delete ${stu.name}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/20 dark:hover:bg-rose-500/35 border border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300 dark:hover:text-white text-xs font-bold cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     )}
@@ -520,7 +551,7 @@ export const StudentManagement: React.FC = () => {
       </div>
 
       {/* Add / Edit Student Details Modal */}
-      {showAddModal && (
+      {!isFaculty && showAddModal && (
         <div className="fixed inset-0 bg-slate-950/60 dark:bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white dark:bg-[#0E1132] rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-[#E4E1DA] dark:border-purple-500/40">
             <div className="flex items-center justify-between pb-4 border-b border-[#E4E1DA] dark:border-purple-500/25">
@@ -670,7 +701,7 @@ export const StudentManagement: React.FC = () => {
       )}
 
       {/* Bulk CSV Import Modal */}
-      {showCsvModal && (
+      {!isFaculty && showCsvModal && (
         <div className="fixed inset-0 bg-slate-950/60 dark:bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white dark:bg-[#0E1132] rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-[#E4E1DA] dark:border-purple-500/40">
             <div className="flex items-center justify-between pb-4 border-b border-[#E4E1DA] dark:border-purple-500/25">

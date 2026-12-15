@@ -52,11 +52,11 @@ export const InstitutionalHeaderBrand: React.FC<InstitutionalHeaderBrandProps> =
           }}
           className={`${
             workspaceHeader
-              ? 'w-[78px] h-[80px]'
+              ? 'w-11 h-11 sm:w-[70px] sm:h-[72px]'
               : heroHeader
-                ? 'w-[164px] h-[140px]'
+                ? 'w-14 h-12 sm:w-28 sm:h-24 lg:w-[152px] lg:h-[130px]'
                 : large
-                  ? 'w-14 h-14 sm:w-16 sm:h-16'
+                  ? 'w-12 h-12 sm:w-16 sm:h-16'
                   : compact
                     ? 'w-10 h-10'
                     : 'w-11 h-11'
@@ -65,7 +65,7 @@ export const InstitutionalHeaderBrand: React.FC<InstitutionalHeaderBrandProps> =
 
         <div
           className={`flex flex-col justify-center leading-tight ${
-            workspaceHeader ? 'ml-[-7px]' : ''
+            workspaceHeader ? 'sm:ml-[-6px]' : ''
           }`}
         >
           <div className="flex flex-wrap items-baseline gap-1.5">

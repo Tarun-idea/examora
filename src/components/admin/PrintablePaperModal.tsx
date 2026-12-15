@@ -460,8 +460,8 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
               <span
                 className={`px-2.5 py-0.5 rounded-md text-[11px] font-extrabold ${
                   examStatus === 'Published' || examStatus === 'Results Published'
-                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                    ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30'
+                    : 'bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30'
                 }`}
               >
                 Status: {examStatus}
@@ -751,7 +751,7 @@ export const PrintablePaperModal: React.FC<PrintablePaperModalProps> = ({
                           <strong className="font-mono uppercase text-slate-700 dark:text-slate-300">
                             {q.codingLanguage || 'python'}
                           </strong>{' '}
-                          (C, C++, Python, JavaScript, TypeScript, SQL supported)
+                          (C, C++, Java, Python, JavaScript, SQL supported)
                         </div>
                         {q.testCases && q.testCases.length > 0 && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
