@@ -14,7 +14,6 @@ import {
   Clock,
   FileText,
   Users,
-  Lock,
 } from 'lucide-react';
 import { examStore } from '../../services/examStore.ts';
 import { useThemeMode } from '../../utils/uiThemes.ts';
@@ -147,12 +146,6 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
                   <Zap className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-400" />
                   <span>Learn • Practice • Compete</span>
                 </div>
-                {isPrivatePortal && (
-                  <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-400/35 text-xs font-bold text-amber-900 dark:text-amber-200">
-                    <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
-                    <span>Private Institutional Portal · Authorized Access Only</span>
-                  </div>
-                )}
               </div>
 
               <h1 className="text-5xl sm:text-6xl lg:text-[68px] font-black tracking-tight leading-[1.03]">

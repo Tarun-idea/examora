@@ -65,7 +65,6 @@ interface AuthPageProps {
 
 export const AuthPage: React.FC<AuthPageProps> = ({
   initialRole = 'admin',
-  isPrivatePortal = true,
   canReturnToWelcome = true,
   onBackToWelcome,
   onSuccess,
@@ -446,8 +445,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <ThemeModeToggle className="lg:hidden rounded-full" />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {canReturnToWelcome && (
+          {canReturnToWelcome && (
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={onBackToWelcome}
@@ -456,14 +455,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Welcome Page
               </button>
-            )}
-            {isPrivatePortal && (
-              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-400/35 text-xs font-bold text-amber-900 dark:text-amber-200">
-                <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0" />
-                <span>Private Institutional Portal · Authorized Access Only</span>
-              </div>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="border-t border-[#E4E1DA] dark:border-purple-500/20 pt-8 space-y-6">
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-violet-50 dark:bg-[#18164A] border border-violet-200 dark:border-purple-400/35 text-xs font-bold text-violet-900 dark:text-slate-200">
