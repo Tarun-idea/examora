@@ -623,6 +623,10 @@ html .certificate-sheet.certificate-sheet .border-blue-300 {
   border-color: #93C5FD;
 }
 
+html .certificate-sheet.certificate-sheet .border-blue-400 {
+  border-color: #60A5FA;
+}
+
 html .certificate-sheet.certificate-sheet .border-blue-700 {
   border-color: #1D4ED8;
 }
@@ -647,6 +651,10 @@ html .certificate-sheet.certificate-sheet .border-amber-300 {
   border-color: #FCD34D;
 }
 
+html .certificate-sheet.certificate-sheet .border-amber-400 {
+  border-color: #FBBF24;
+}
+
 html .certificate-sheet.certificate-sheet .border-amber-700 {
   border-color: #B45309;
 }
@@ -659,6 +667,38 @@ html .certificate-sheet.certificate-sheet .border-indigo-300 {
   border-color: #A5B4FC;
 }
 
+html .certificate-sheet.certificate-sheet .border-indigo-400 {
+  border-color: #818CF8;
+}
+
 html .certificate-sheet.certificate-sheet .border-indigo-700 {
   border-color: #4338CA;
 }
+
+/* Formal Parchment & Forest-Gold Certificate Isolation */
+html .certificate-sheet.certificate-sheet.cert-parchment-paper,
+html .certificate-sheet.certificate-sheet .cert-parchment-paper {
+  background-color: #FBF9ED;
+  color: #1E293B;
+}
+
+html .certificate-sheet.certificate-sheet .cert-border-forest {
+  border-color: #0D3B2E;
+}
+
+html .certificate-sheet.certificate-sheet .cert-border-gold {
+  border-color: #B59449;
+}
+
+html .certificate-sheet.certificate-sheet .cert-text-forest {
+  color: #0D3B2E;
+}
+
+html .certificate-sheet.certificate-sheet .cert-text-gold {
+  color: #9A7B32;
+}
+
+html .certificate-sheet.certificate-sheet .cert-font-serif {
+  font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+}
+

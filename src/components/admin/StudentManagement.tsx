@@ -23,7 +23,7 @@ import {
   parseStudentBulkImportText,
   SAMPLE_STUDENT_IMPORT_CSV,
 } from '../../utils/studentImport.ts';
-import { escapeCsvCell } from '../../utils/csvSafe.ts';
+import { GoogleSheetsExportModal } from './GoogleSheetsExportModal.tsx';
 
 export const StudentManagement: React.FC = () => {
   const state = examStore.getState();
@@ -35,6 +35,7 @@ export const StudentManagement: React.FC = () => {
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
   const [showCsvModal, setShowCsvModal] = useState<boolean>(false);
+  const [showSheetsExportModal, setShowSheetsExportModal] = useState<boolean>(false);
   const [csvText, setCsvText] = useState<string>('');
   const [csvFileName, setCsvFileName] = useState<string | null>(null);
   const [updateExistingOnImport, setUpdateExistingOnImport] =
@@ -250,33 +251,6 @@ export const StudentManagement: React.FC = () => {
     {}
   );
 
-  const handleExportCsv = () => {
-    const header =
-      'Student ID,Full Name,Email,Department,Year,Section,Status\n';
-    const rows = filteredStudents
-      .map((s) =>
-        [
-          s.studentId,
-          s.name,
-          s.email,
-          s.department,
-          s.year,
-          normalizeSection(s.section || 'A'),
-          s.status,
-        ]
-          .map(escapeCsvCell)
-          .join(',')
-      )
-      .join('\n');
-    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'examflow_students_roster.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   return (
     <div className="space-y-6 max-w-[1480px] w-full mx-auto">
       {/* Header */}
@@ -300,7 +274,7 @@ export const StudentManagement: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={handleExportCsv}
+            onClick={() => setShowSheetsExportModal(true)}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#F3F1EC] dark:bg-[#131742] dark:hover:bg-[#1B2158] border border-[#E4E1DA] dark:border-purple-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs dark:shadow-none"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -853,6 +827,13 @@ export const StudentManagement: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      {showSheetsExportModal && (
+        <GoogleSheetsExportModal
+          onClose={() => setShowSheetsExportModal(false)}
+          initialExportType="students"
+        />
       )}
     </div>
   );

@@ -21,6 +21,7 @@ import { useThemeMode } from '../../utils/uiThemes.ts';
 import { InstitutionalHeaderBrand } from '../common/InstitutionalHeaderBrand.tsx';
 import { ThemeModeToggle } from '../common/ThemeModeToggle.tsx';
 import { GlobalFooter } from '../common/GlobalFooter.tsx';
+import { PWAInstallButton } from '../common/PWAInstallButton.tsx';
 
 interface WelcomeLandingPageProps {
   onNavigateToLogin: (role?: 'admin' | 'faculty' | 'student') => void;
@@ -111,8 +112,9 @@ export const WelcomeLandingPage: React.FC<WelcomeLandingPageProps> = ({
             </button>
           </nav>
 
-          {/* Right Login & Theme Controls */}
+          {/* Right Install, Theme & Login Controls */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <PWAInstallButton compact className="rounded-full" />
             <ThemeModeToggle className="rounded-full" />
 
             <button

@@ -2,7 +2,19 @@ import {
   CertificateRecord,
   CertificateTemplateConfig,
 } from '../services/examStore.ts';
-import { generateCertificateQrCanvas } from '../services/qrGenerator.ts';
+import {
+  generateCertificateQrCanvas,
+  getCertificateQrThemeColor,
+} from '../services/qrGenerator.ts';
+import {
+  DEFAULT_LEFT_CREST_URL,
+  DEFAULT_PARTNER_LOGOS_URL,
+  DEFAULT_RIGHT_BADGE_URL,
+  normalizeCertificateTemplate,
+  parseCertificateRichSegments,
+  resolveCertificateTemplateText,
+  RichTextSegment,
+} from './certificateTemplateDefaults.ts';
 
 export interface PrintableCertificatePayload {
   certificateNumber: string;
@@ -16,452 +28,818 @@ export interface PrintableCertificatePayload {
   issuedAt: string;
   verifiedAt?: string;
   remarks?: string;
+  logoUrl?: string;
 }
 
-const DEFAULT_CREST_URL = '/assets/panimalar-crest.png';
+const CANVAS_THEMES = {
+  parchment: {
+    paperBg: '#FBF9ED',
+    outerBorder: '#0D3B2E',
+    innerBorder: '#B59449',
+    heading: '#0D3B2E',
+    gold: '#9A7B32',
+    goldRule: '#B59449',
+    textMain: '#1E293B',
+    textMuted: '#475569',
+    sigRule: '#334155',
+  },
+  emerald: {
+    paperBg: '#FFFFFF',
+    outerBorder: '#065F46',
+    innerBorder: '#34D399',
+    heading: '#064E3B',
+    gold: '#047857',
+    goldRule: '#10B981',
+    textMain: '#0F172A',
+    textMuted: '#475569',
+    sigRule: '#334155',
+  },
+  blue: {
+    paperBg: '#FFFFFF',
+    outerBorder: '#1E3A8A',
+    innerBorder: '#60A5FA',
+    heading: '#1E3A8A',
+    gold: '#1D4ED8',
+    goldRule: '#3B82F6',
+    textMain: '#0F172A',
+    textMuted: '#475569',
+    sigRule: '#334155',
+  },
+  amber: {
+    paperBg: '#FFFDF5',
+    outerBorder: '#78350F',
+    innerBorder: '#F59E0B',
+    heading: '#78350F',
+    gold: '#B45309',
+    goldRule: '#D97706',
+    textMain: '#1E293B',
+    textMuted: '#475569',
+    sigRule: '#334155',
+  },
+  indigo: {
+    paperBg: '#FFFFFF',
+    outerBorder: '#312E81',
+    innerBorder: '#818CF8',
+    heading: '#312E81',
+    gold: '#4338CA',
+    goldRule: '#6366F1',
+    textMain: '#0F172A',
+    textMuted: '#475569',
+    sigRule: '#334155',
+  },
+} as const;
 
-let preloadedCrestImg: HTMLImageElement | null = null;
-if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
-  preloadedCrestImg = new Image();
-  preloadedCrestImg.crossOrigin = 'anonymous';
-  preloadedCrestImg.src = DEFAULT_CREST_URL;
+function isSameOriginUrl(src: string): boolean {
+  if (!src) return false;
+  if (src.startsWith('/') && !src.startsWith('//')) return true;
+  if (src.startsWith('data:') || src.startsWith('blob:')) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URL(src, window.location.href).origin === window.location.origin;
+  } catch {
+    return false;
+  }
 }
 
-function getCrestImage(): Promise<HTMLImageElement | null> {
+function loadRawImageTag(
+  src: string,
+  useAnonymousCors: boolean
+): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
-    if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    if (!src || typeof window === 'undefined' || typeof Image === 'undefined') {
       resolve(null);
       return;
     }
-    if (
-      preloadedCrestImg &&
-      preloadedCrestImg.complete &&
-      preloadedCrestImg.naturalWidth > 0
-    ) {
-      resolve(preloadedCrestImg);
-      return;
-    }
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      preloadedCrestImg = img;
-      resolve(img);
+    if (useAnonymousCors) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = async () => {
+      try {
+        if (typeof img.decode === 'function') {
+          await img.decode();
+        }
+      } catch {
+        // Proceed with loaded naturalWidth check
+      }
+      resolve(img.naturalWidth > 0 ? img : null);
     };
     img.onerror = () => resolve(null);
-    img.src = DEFAULT_CREST_URL;
+    img.src = src;
   });
 }
 
+async function loadImageElement(
+  src: string,
+  revokeUrls?: string[]
+): Promise<HTMLImageElement | null> {
+  if (!src || typeof window === 'undefined') return null;
+
+  if (src.startsWith('data:') || src.startsWith('blob:')) {
+    return loadRawImageTag(src, false);
+  }
+
+  const sameOrigin = isSameOriginUrl(src);
+  if (sameOrigin) {
+    // Load via credentialed same-origin fetch -> blob URL so Cloud Run proxy cookies
+    // and non-CORS <img> disk caches never trigger crossOrigin='anonymous' failures.
+    try {
+      const res = await fetch(src, { credentials: 'include' });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size > 0 && typeof URL?.createObjectURL === 'function') {
+          const objectUrl = URL.createObjectURL(blob);
+          const loaded = await loadRawImageTag(objectUrl, false);
+          if (loaded) {
+            revokeUrls?.push(objectUrl);
+            return loaded;
+          }
+          URL.revokeObjectURL(objectUrl);
+        }
+      }
+    } catch {
+      // Fallback to direct same-origin Image element below
+    }
+    return loadRawImageTag(src, false);
+  }
+
+  // Cross-origin external URL: request CORS so canvas remains untainted
+  const corsImg = await loadRawImageTag(src, true);
+  if (corsImg) return corsImg;
+  try {
+    const res = await fetch(src, { mode: 'cors' });
+    if (res.ok) {
+      const blob = await res.blob();
+      if (blob.size > 0 && typeof URL?.createObjectURL === 'function') {
+        const objectUrl = URL.createObjectURL(blob);
+        const loaded = await loadRawImageTag(objectUrl, false);
+        if (loaded) {
+          revokeUrls?.push(objectUrl);
+          return loaded;
+        }
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+  } catch {
+    // External URL blocked CORS
+  }
+  return null;
+}
+
+function getApiAssetBackupUrl(assetUrl: string): string | null {
+  const clean = (assetUrl || '').trim().split('?')[0];
+  if (clean.startsWith('/assets/') && !clean.includes('aistudio')) {
+    const fileName = clean.slice('/assets/'.length);
+    if (/^[a-zA-Z0-9_-]+\.(png|jpe?g|webp|gif|svg)$/i.test(fileName)) {
+      return `/api/assets/${fileName}`;
+    }
+  }
+  return null;
+}
+
+async function loadImageWithFallback(
+  primaryUrl: string | undefined,
+  fallbackUrl: string,
+  revokeUrls?: string[]
+): Promise<HTMLImageElement | null> {
+  const candidates: string[] = [];
+  const cleanPrimary = (primaryUrl || '').trim();
+  if (cleanPrimary && cleanPrimary !== fallbackUrl) {
+    candidates.push(cleanPrimary);
+  }
+  candidates.push(fallbackUrl);
+  const apiBackup = getApiAssetBackupUrl(fallbackUrl);
+  if (apiBackup) {
+    candidates.push(apiBackup);
+  }
+
+  for (const url of candidates) {
+    const loaded = await loadImageElement(url, revokeUrls);
+    if (loaded) return loaded;
+  }
+  return null;
+}
+
+async function ensureFontsLoaded(): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts?.ready) return;
+  await Promise.race([
+    document.fonts.ready.then(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, 600)),
+  ]);
+}
+
+function drawTrackedCenteredText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  y: number,
+  letterSpacingPx: number,
+  maxWidth: number
+): void {
+  const chars = Array.from(text || '');
+  if (chars.length === 0) return;
+
+  let totalW = 0;
+  const charWidths = chars.map((ch) => {
+    const w = ctx.measureText(ch).width;
+    totalW += w;
+    return w;
+  });
+  totalW += letterSpacingPx * Math.max(0, chars.length - 1);
+
+  const scale = totalW > maxWidth && totalW > 0 ? maxWidth / totalW : 1;
+  const effectiveSpacing = letterSpacingPx * scale;
+  const finalW =
+    charWidths.reduce((sum, w) => sum + w * scale, 0) +
+    effectiveSpacing * Math.max(0, chars.length - 1);
+
+  let cursorX = centerX - finalW / 2;
+  ctx.save();
+  ctx.textAlign = 'left';
+  for (let i = 0; i < chars.length; i++) {
+    const drawW = charWidths[i] * scale;
+    ctx.fillText(chars[i], cursorX, y);
+    cursorX += drawW + effectiveSpacing;
+  }
+  ctx.restore();
+}
+
+interface RichToken {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  font: string;
+  width: number;
+}
+
+function segmentFont(seg: { bold: boolean; italic: boolean }): string {
+  if (seg.italic) {
+    return 'italic 400 22px "Playfair Display", Georgia, serif';
+  }
+  if (seg.bold) {
+    return '700 22px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+  }
+  return '400 22px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+}
+
+function wrapRichSegments(
+  ctx: CanvasRenderingContext2D,
+  segments: RichTextSegment[],
+  maxWidth: number
+): RichToken[][] {
+  const pieces: Array<{ text: string; bold: boolean; italic: boolean }> = [];
+  for (const seg of segments) {
+    const parts = seg.text.split(/(\s+)/).filter((p) => p.length > 0);
+    for (const part of parts) {
+      pieces.push({ text: part, bold: seg.bold, italic: seg.italic });
+    }
+  }
+
+  const lines: RichToken[][] = [];
+  let currentLine: RichToken[] = [];
+  let currentWidth = 0;
+
+  for (const piece of pieces) {
+    const isSpace = /^\s+$/.test(piece.text);
+    if (isSpace && currentLine.length === 0) continue;
+
+    const font = segmentFont(piece);
+    ctx.font = font;
+    const width = ctx.measureText(piece.text).width;
+
+    if (!isSpace && currentWidth + width > maxWidth && currentLine.length > 0) {
+      // Trim trailing whitespace on wrapped line
+      while (
+        currentLine.length > 0 &&
+        /^\s+$/.test(currentLine[currentLine.length - 1].text)
+      ) {
+        currentLine.pop();
+      }
+      if (currentLine.length > 0) {
+        lines.push(currentLine);
+      }
+      currentLine = [{ ...piece, font, width }];
+      currentWidth = width;
+    } else {
+      currentLine.push({ ...piece, font, width });
+      currentWidth += width;
+    }
+  }
+
+  while (
+    currentLine.length > 0 &&
+    /^\s+$/.test(currentLine[currentLine.length - 1].text)
+  ) {
+    currentLine.pop();
+  }
+  if (currentLine.length > 0) {
+    lines.push(currentLine);
+  }
+  return lines;
+}
+
 function renderCertificateToCanvas(
-  template: CertificateTemplateConfig,
+  rawTemplate: CertificateTemplateConfig,
   payload: PrintableCertificatePayload,
-  crestImg: HTMLImageElement | null,
-  qrCanvas: HTMLCanvasElement | null
+  assets: {
+    leftCrestImg: HTMLImageElement | null;
+    rightBadgeImg: HTMLImageElement | null;
+    partnerLogosImg: HTMLImageElement | null;
+    qrCanvas: HTMLCanvasElement | null;
+  }
 ): HTMLCanvasElement {
+  const template = normalizeCertificateTemplate(rawTemplate);
+  const theme =
+    CANVAS_THEMES[template.accentTheme || 'parchment'] ||
+    CANVAS_THEMES.parchment;
+
   const canvas = document.createElement('canvas');
   canvas.width = 1600;
   canvas.height = 1120;
   const ctx = canvas.getContext('2d');
 
-  if (ctx) {
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+  if (!ctx) return canvas;
 
-    const palette = {
-      blue: {
-        primary: '#1D4ED8',
-        dark: '#0A1D56',
-        lightBg: '#EFF6FF',
-        borderOuter: '#93C5FD',
-        borderInner: '#DBEAFE',
-      },
-      amber: {
-        primary: '#B45309',
-        dark: '#451A03',
-        lightBg: '#FFFBEB',
-        borderOuter: '#FCD34D',
-        borderInner: '#FEF3C7',
-      },
-      emerald: {
-        primary: '#047857',
-        dark: '#064E3B',
-        lightBg: '#ECFDF5',
-        borderOuter: '#6EE7B7',
-        borderInner: '#D1FAE5',
-      },
-      indigo: {
-        primary: '#4338CA',
-        dark: '#1E1B4B',
-        lightBg: '#EEF2FF',
-        borderOuter: '#A5B4FC',
-        borderInner: '#E0E7FF',
-      },
-    }[template.accentTheme || 'emerald'];
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
-    // 1. White Background
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const textCtx = {
+    studentName: payload.studentName,
+    studentRegId: payload.studentRegId,
+    section: payload.section,
+    examTitle: payload.examTitle,
+    subjectName: payload.subjectName,
+    scoreText: payload.scoreText,
+    grade: payload.grade,
+    issuedAt: payload.issuedAt,
+    certificateNumber: payload.certificateNumber,
+  };
 
-    // 2. Subtle top gradient wash
-    const grad = ctx.createLinearGradient(0, 0, 0, 360);
-    grad.addColorStop(0, palette.lightBg);
-    grad.addColorStop(1, '#FFFFFF');
-    ctx.fillStyle = grad;
-    ctx.fillRect(40, 40, canvas.width - 80, canvas.height - 80);
+  const institutionName = resolveCertificateTemplateText(
+    template.institutionName,
+    textCtx
+  ).trim();
+  const autonomousLine = resolveCertificateTemplateText(
+    template.autonomousLine,
+    textCtx
+  ).trim();
+  const departmentLine = resolveCertificateTemplateText(
+    template.departmentLine,
+    textCtx
+  ).trim();
+  const associationLine = resolveCertificateTemplateText(
+    template.associationLine,
+    textCtx
+  ).trim();
+  const certificateTitle = resolveCertificateTemplateText(
+    template.certificateTitle,
+    textCtx
+  ).trim();
+  const certificateSubtitle = resolveCertificateTemplateText(
+    template.certificateSubtitle,
+    textCtx
+  ).trim();
+  const presentationLine = resolveCertificateTemplateText(
+    template.presentationLine,
+    textCtx
+  ).trim();
+  const resolvedBody = resolveCertificateTemplateText(
+    template.bodyTextTemplate,
+    textCtx
+  ).trim();
+  const footerNote = resolveCertificateTemplateText(
+    template.footerNote,
+    textCtx
+  ).trim();
 
-    // 3. Outer Border
-    ctx.strokeStyle = palette.borderOuter;
-    ctx.lineWidth = 8;
-    ctx.strokeRect(44, 44, canvas.width - 88, canvas.height - 88);
+  // 1. Warm Parchment / Paper Background
+  ctx.fillStyle = theme.paperBg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // 4. Inner Ornamental Border
-    ctx.strokeStyle = palette.borderInner;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(68, 68, canvas.width - 136, canvas.height - 136);
+  // 2. Thick Forest Green Outer Border
+  ctx.strokeStyle = theme.outerBorder;
+  ctx.lineWidth = 14;
+  ctx.strokeRect(20, 20, canvas.width - 40, canvas.height - 40);
 
-    // 4b. Large Centered Institutional Crest Watermark in Background
-    if (crestImg) {
-      const wmHeight = 640;
-      const wmWidth = Math.round(
-        wmHeight * (crestImg.naturalWidth / crestImg.naturalHeight)
-      );
-      ctx.save();
-      ctx.globalAlpha = 0.24;
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(
-        crestImg,
-        Math.round((canvas.width - wmWidth) / 2),
-        Math.round((canvas.height - wmHeight) / 2 - 15),
-        wmWidth,
-        wmHeight
-      );
-      ctx.restore();
-    }
+  // 3. Inner Gold Hairline Frame
+  ctx.strokeStyle = theme.innerBorder;
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(44, 44, canvas.width - 88, canvas.height - 88);
 
-    // 5. Top-Left Official Panimalar Engineering College Full Banner Logo
-    const tlX = 104;
-    const tlY = 96;
-    if (crestImg) {
-      const crestH = 108;
-      const crestW = Math.round(
-        crestH * (crestImg.naturalWidth / crestImg.naturalHeight)
-      );
-      ctx.drawImage(crestImg, tlX, tlY, crestW, crestH);
-    }
-
-    const bannerTextCenterX = tlX + 232;
+  // 4. Optional Subtle Watermark
+  if (template.showWatermark && assets.leftCrestImg) {
+    const wmH = 390;
+    const wmW = Math.round(
+      wmH * (assets.leftCrestImg.naturalWidth / assets.leftCrestImg.naturalHeight)
+    );
     ctx.save();
-    ctx.textAlign = 'center';
-
-    // "PANIMALAR"
-    ctx.fillStyle = '#1E293B';
-    ctx.font = '900 28px Inter, Arial, sans-serif';
-    ctx.fillText('PANIMALAR', bannerTextCenterX, tlY + 26);
-
-    // "ENGINEERING COLLEGE"
-    ctx.fillStyle = '#334155';
-    ctx.font = '800 17px Inter, Arial, sans-serif';
-    ctx.fillText('ENGINEERING COLLEGE', bannerTextCenterX, tlY + 47);
-
-    // Red Pill "An Autonomous Institution"
-    const autoBadgeW = 204;
-    const autoBadgeH = 22;
-    ctx.fillStyle = '#C62828';
-    ctx.beginPath();
-    ctx.roundRect(
-      bannerTextCenterX - autoBadgeW / 2,
-      tlY + 53,
-      autoBadgeW,
-      autoBadgeH,
-      4
-    );
-    ctx.fill();
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 12.5px Inter, Arial, sans-serif';
-    ctx.fillText('An Autonomous Institution', bannerTextCenterX, tlY + 68.5);
-
-    // "Affiliated to Anna University, Chennai"
-    ctx.fillStyle = '#475569';
-    ctx.font = 'bold 12px Inter, Arial, sans-serif';
-    ctx.fillText(
-      'Affiliated to Anna University, Chennai',
-      bannerTextCenterX,
-      tlY + 88
-    );
-
-    // "(JAISAKTHI EDUCATIONAL TRUST)"
-    ctx.fillStyle = '#64748B';
-    ctx.font = 'bold 11px Inter, Arial, sans-serif';
-    ctx.fillText(
-      '(JAISAKTHI EDUCATIONAL TRUST)',
-      bannerTextCenterX,
-      tlY + 104
+    ctx.globalAlpha = 0.045;
+    ctx.drawImage(
+      assets.leftCrestImg,
+      Math.round((canvas.width - wmW) / 2),
+      Math.round((canvas.height - wmH) / 2) + 45,
+      wmW,
+      wmH
     );
     ctx.restore();
+  }
 
-    ctx.textAlign = 'center';
+  // 5. Top Crests (Aligned cleanly to 120..1480 safe frame)
+  if (template.showLeftCrest !== false && assets.leftCrestImg) {
+    const crestH = 116;
+    const crestW = Math.round(
+      crestH * (assets.leftCrestImg.naturalWidth / assets.leftCrestImg.naturalHeight)
+    );
+    ctx.drawImage(assets.leftCrestImg, 120, 70, crestW, crestH);
+  }
 
-    // 6. Top-Center Header Badge Pill ("OFFICIAL ACADEMIC CREDENTIAL")
-    // Note: Small centered logo below this pill is intentionally omitted per layout specification
-    const badgeText = (
-      template.headerBadgeText || 'OFFICIAL ACADEMIC CREDENTIAL'
-    ).toUpperCase();
-    ctx.font = 'bold 17px Inter, system-ui, sans-serif';
-    const badgeWidth = Math.max(360, ctx.measureText(badgeText).width + 64);
-    ctx.fillStyle = palette.lightBg;
-    ctx.strokeStyle = palette.borderOuter;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect((canvas.width - badgeWidth) / 2, 108, badgeWidth, 42, 21);
-    ctx.fill();
-    ctx.stroke();
+  if (template.showRightBadge !== false && assets.rightBadgeImg) {
+    const badgeH = 108;
+    const badgeW = Math.round(
+      badgeH *
+        (assets.rightBadgeImg.naturalWidth / assets.rightBadgeImg.naturalHeight)
+    );
+    ctx.drawImage(
+      assets.rightBadgeImg,
+      canvas.width - 120 - badgeW,
+      70,
+      badgeW,
+      badgeH
+    );
+  }
 
-    ctx.fillStyle = palette.primary;
-    ctx.fillText(badgeText, canvas.width / 2, 135);
+  // 6. Center Institutional Masthead
+  ctx.textAlign = 'center';
+  if (institutionName) {
+    ctx.fillStyle = theme.heading;
+    ctx.font = '700 39px "Playfair Display", Georgia, serif';
+    ctx.fillText(institutionName.toUpperCase(), canvas.width / 2, 108, 900);
+  }
 
-    // 7. Institution Name (Centered above Certificate Title)
-    ctx.fillStyle = palette.primary;
-    ctx.font = 'bold 23px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      (template.institutionName || 'PANIMALAR ENGINEERING COLLEGE').toUpperCase(),
+  if (autonomousLine) {
+    ctx.fillStyle = theme.gold;
+    ctx.font = '700 15px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    drawTrackedCenteredText(
+      ctx,
+      autonomousLine.toUpperCase(),
       canvas.width / 2,
-      276
+      139,
+      4.0,
+      860
     );
+  }
 
-    // 8. Certificate Main Title
-    ctx.fillStyle = '#0F172A';
-    ctx.font = 'bold 52px Inter, Georgia, serif';
-    ctx.fillText(
-      template.certificateTitle || 'Certificate of Examination Excellence',
+  if (departmentLine) {
+    ctx.fillStyle = theme.textMain;
+    ctx.font = '700 21px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    ctx.fillText(departmentLine, canvas.width / 2, 172, 900);
+  }
+
+  if (associationLine) {
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = 'italic 400 19px "Playfair Display", Georgia, serif';
+    ctx.fillText(associationLine, canvas.width / 2, 201, 860);
+  }
+
+  if (template.showPartnerLogos !== false && assets.partnerLogosImg) {
+    const pHeight = 58;
+    const pWidth = Math.round(
+      pHeight *
+        (assets.partnerLogosImg.naturalWidth /
+          assets.partnerLogosImg.naturalHeight)
+    );
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(
+      assets.partnerLogosImg,
+      Math.round((canvas.width - pWidth) / 2),
+      217,
+      pWidth,
+      pHeight
+    );
+    ctx.restore();
+  }
+
+  // 7. Certificate Main Heading & Sub-Heading
+  if (certificateTitle) {
+    ctx.fillStyle = theme.heading;
+    ctx.font = '700 68px "Playfair Display", Georgia, serif';
+    drawTrackedCenteredText(
+      ctx,
+      certificateTitle.toUpperCase(),
       canvas.width / 2,
-      340
+      366,
+      8.5,
+      1260
     );
+  }
 
-    // 9. Presentation Line
-    ctx.fillStyle = '#64748B';
-    ctx.font = '23px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      template.presentationLine || 'This is to officially certify that',
+  if (certificateSubtitle) {
+    ctx.fillStyle = theme.gold;
+    ctx.font = '700 18px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    drawTrackedCenteredText(
+      ctx,
+      certificateSubtitle.toUpperCase(),
       canvas.width / 2,
-      394
+      404,
+      7.5,
+      1100
     );
+  }
 
-    // 10. Candidate Full Name
-    ctx.fillStyle = palette.dark;
-    ctx.font = 'bold 54px Inter, Georgia, serif';
-    ctx.fillText(payload.studentName, canvas.width / 2, 468);
+  // 8. Presentation Line & Prominent Italic Recipient Name
+  if (presentationLine) {
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '400 20px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    ctx.fillText(presentationLine, canvas.width / 2, 456, 1120);
+  }
 
-    // Underline under Candidate Name
-    const nameWidth = Math.min(
-      900,
-      Math.max(380, ctx.measureText(payload.studentName).width + 40)
-    );
-    ctx.strokeStyle = palette.primary;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo((canvas.width - nameWidth) / 2, 486);
-    ctx.lineTo((canvas.width + nameWidth) / 2, 486);
-    ctx.stroke();
+  ctx.fillStyle = theme.textMain;
+  ctx.font = 'italic 600 48px "Playfair Display", Georgia, serif';
+  ctx.fillText(payload.studentName, canvas.width / 2, 522, 1160);
 
-    // 11. Citation Paragraph Lines
-    ctx.fillStyle = '#334155';
-    ctx.font = '23px Inter, system-ui, sans-serif';
-    const line1 = `Registration ID: ${payload.studentRegId}  •  Examination: ${payload.examTitle}`;
-    ctx.fillText(line1, canvas.width / 2, 542);
+  // Gold Hairline Rule anchored cleanly beneath Participant Name
+  ctx.strokeStyle = theme.goldRule;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(canvas.width / 2 - 410, 552);
+  ctx.lineTo(canvas.width / 2 + 410, 552);
+  ctx.stroke();
 
-    ctx.font = '21px Inter, system-ui, sans-serif';
-    ctx.fillStyle = '#475569';
-    const bodyStr =
-      template.bodyTextTemplate ||
-      'has successfully passed the proctored assessment with verified distinction.';
-    ctx.fillText(
-      bodyStr.length > 105 ? bodyStr.slice(0, 102) + '...' : bodyStr,
-      canvas.width / 2,
-      588
-    );
-
-    // 12. Score & Merit Grade Highlight
-    ctx.font = 'bold 26px JetBrains Mono, monospace';
-    ctx.fillStyle = palette.primary;
-    ctx.fillText(
-      `Verified Score: ${payload.scoreText}   |   Merit Grade: ${payload.grade}`,
-      canvas.width / 2,
-      644
-    );
-
-    // 13. Remarks Quote
-    if (payload.remarks) {
-      ctx.font = 'italic 20px Inter, Georgia, serif';
-      ctx.fillStyle = '#64748B';
-      ctx.fillText(`"${payload.remarks}"`, canvas.width / 2, 694);
-    }
-
-    // 14. Divider Line above 3-Column Signatories Row
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(140, 742);
-    ctx.lineTo(canvas.width - 140, 742);
-    ctx.stroke();
-
-    // 15. Left Signatory
+  // 9. Rich Citation Paragraph (*bold* & _italic_ segments)
+  let nextY = 626;
+  if (resolvedBody) {
+    const richSegments = parseCertificateRichSegments(resolvedBody);
+    const wrappedLines = wrapRichSegments(ctx, richSegments, 1160);
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#0F172A';
-    ctx.font = 'bold 22px Inter, system-ui, sans-serif';
-    ctx.fillText(template.signatoryLeftName || 'Mrs. C. Annapoorani', 150, 792);
-    ctx.fillStyle = '#64748B';
-    ctx.font = '18px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      template.signatoryLeftTitle || 'Faculty Mentor, Dept. of AI & DS',
-      150,
-      820
-    );
+    ctx.fillStyle = theme.textMain;
 
-    // 16. Center Signatory (Replaces old center seal box per layout image)
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#0F172A';
-    ctx.font = 'bold 22px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      template.signatoryCenterName ||
-        template.signatoryLeftName ||
-        'Dr. S. Prasanna Devi',
-      canvas.width / 2,
-      792
-    );
-    ctx.fillStyle = '#64748B';
-    ctx.font = '18px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      template.signatoryCenterTitle ||
-        template.signatoryLeftTitle ||
-        'Chief Examination Controller',
-      canvas.width / 2,
-      820
-    );
-
-    // 17. Right Signatory
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#0F172A';
-    ctx.font = 'bold 22px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      template.signatoryRightName || 'Head of Department',
-      canvas.width - 150,
-      792
-    );
-    ctx.fillStyle = '#64748B';
-    ctx.font = '18px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      template.signatoryRightTitle || 'Department of AI and Data Science',
-      canvas.width - 150,
-      820
-    );
-
-    // 18. Bottom Row:
-    //   - Bottom-Left: [ ✓ VERIFIED MERIT SEAL ] rounded box
-    //   - Bottom-Center-Left (right next to seal): Scannable QR Code with Student & Usage Details
-    //   - Bottom-Right: Issued Date • Verified Official Credential (+ Certificate Serial)
-    const sealBoxX = 150;
-    const sealBoxY = 890;
-    const sealBoxW = 340;
-    const sealBoxH = 82;
-    const sealLabel = (template.sealText || 'VERIFIED MERIT SEAL').toUpperCase();
-
-    ctx.fillStyle = palette.lightBg;
-    ctx.strokeStyle = palette.primary;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.roundRect(sealBoxX, sealBoxY, sealBoxW, sealBoxH, 16);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.fillStyle = palette.primary;
-    ctx.font = 'bold 20px Inter, system-ui, sans-serif';
-    ctx.fillText(
-      `✓ ${sealLabel}`,
-      sealBoxX + sealBoxW / 2,
-      sealBoxY + sealBoxH / 2 + 7
-    );
-
-    // Scannable QR Code Box right next to Verified Merit Seal
-    const qrBoxX = 528;
-    const qrBoxY = 863;
-    const qrBoxSize = 136;
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.strokeStyle = palette.primary;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.roundRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 12);
-    ctx.fill();
-    ctx.stroke();
-
-    if (qrCanvas) {
-      ctx.drawImage(
-        qrCanvas,
-        qrBoxX + 8,
-        qrBoxY + 8,
-        qrBoxSize - 16,
-        qrBoxSize - 16
-      );
+    for (const lineTokens of wrappedLines.slice(0, 5)) {
+      const totalLineW = lineTokens.reduce((acc, tok) => acc + tok.width, 0);
+      let cursorX = (canvas.width - totalLineW) / 2;
+      for (const tok of lineTokens) {
+        ctx.font = tok.font;
+        ctx.fillText(tok.text, cursorX, nextY);
+        cursorX += tok.width;
+      }
+      nextY += 35;
     }
+  }
 
-    // Bottom-Right Issued Metadata
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#475569';
-    ctx.font = '18px JetBrains Mono, monospace';
+  // 10. Optional Score & Remarks (Off by Default; spaced cleanly above signatories)
+  ctx.textAlign = 'center';
+  if (template.showScoreAndGrade) {
+    ctx.fillStyle = theme.heading;
+    ctx.font = '700 17px "JetBrains Mono", monospace';
     ctx.fillText(
-      `Issued: ${payload.issuedAt}  •  Verified Official Credential`,
-      canvas.width - 150,
-      938
+      `Verified Score: ${payload.scoreText}   |   Grade: ${payload.grade}`,
+      canvas.width / 2,
+      nextY + 12,
+      1160
+    );
+    nextY += 32;
+  }
+
+  const activeRemarks = (
+    payload.remarks?.trim() ||
+    template.defaultRemarks?.trim() ||
+    ''
+  ).trim();
+  if (template.showRemarks && activeRemarks) {
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = 'italic 17px "Playfair Display", Georgia, serif';
+    ctx.fillText(`"${activeRemarks}"`, canvas.width / 2, nextY + 8, 1160);
+  }
+
+  // 11. Three Signatory Columns + Non-Overlapping Optional Right Verification QR
+  const hasQr = Boolean(template.showQrCode && assets.qrCanvas);
+  const sigY = 920;
+  const sigRuleHalfWidth = hasQr ? 120 : 135;
+  const cols = hasQr
+    ? [
+        {
+          x: 248,
+          name: template.signatoryLeftName,
+          title: template.signatoryLeftTitle,
+        },
+        {
+          x: 672,
+          name: template.signatoryCenterName || '',
+          title: template.signatoryCenterTitle || '',
+        },
+        {
+          x: 1096,
+          name: template.signatoryRightName,
+          title: template.signatoryRightTitle,
+        },
+      ]
+    : [
+        {
+          x: 265,
+          name: template.signatoryLeftName,
+          title: template.signatoryLeftTitle,
+        },
+        {
+          x: canvas.width / 2,
+          name: template.signatoryCenterName || '',
+          title: template.signatoryCenterTitle || '',
+        },
+        {
+          x: canvas.width - 265,
+          name: template.signatoryRightName,
+          title: template.signatoryRightTitle,
+        },
+      ];
+
+  for (const col of cols) {
+    ctx.strokeStyle = theme.sigRule;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(col.x - sigRuleHalfWidth, sigY);
+    ctx.lineTo(col.x + sigRuleHalfWidth, sigY);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    if (col.name) {
+      ctx.fillStyle = theme.textMain;
+      ctx.font = hasQr
+        ? '700 19px "Plus Jakarta Sans", Inter, Arial, sans-serif'
+        : '700 20px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+      ctx.fillText(col.name, col.x, sigY + 29, hasQr ? 310 : 340);
+    }
+    if (col.title) {
+      ctx.fillStyle = theme.gold;
+      ctx.font = hasQr
+        ? '700 13px "Plus Jakarta Sans", Inter, Arial, sans-serif'
+        : '700 13.5px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+      ctx.fillText(col.title.toUpperCase(), col.x, sigY + 52, hasQr ? 310 : 340);
+    }
+  }
+
+  // 12. Optional Right Verification QR Badge (Positioned safely clear of Signatory 3 & Serial ID)
+  if (hasQr && assets.qrCanvas) {
+    const qrSize = 84;
+    const qrX = canvas.width - 120 - qrSize;
+    const qrY = 896;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = theme.innerBorder;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(qrX, qrY, qrSize, qrSize, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.drawImage(
+      assets.qrCanvas,
+      qrX + 5,
+      qrY + 5,
+      qrSize - 10,
+      qrSize - 10
+    );
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '700 9.5px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    ctx.fillText('VERIFY QR', qrX + qrSize / 2, qrY + qrSize + 13);
+  }
+
+  // 13. Balanced Bottom Footer Row (Left: Institution Note, Right: Optional Serial ID)
+  if (footerNote) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '500 13.5px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    ctx.fillText(footerNote, 120, 1042, 760);
+  }
+
+  if (template.showSerialId && payload.certificateNumber) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = theme.heading;
+    ctx.font = '700 12.5px "JetBrains Mono", monospace';
+    ctx.fillText(
+      `Serial ID: ${payload.certificateNumber}  ·  Issued: ${payload.issuedAt}`,
+      canvas.width - 120,
+      1042,
+      540
     );
   }
 
   return canvas;
 }
 
+async function loadCertificateAssets(
+  template: CertificateTemplateConfig,
+  payloadLogoUrl?: string
+) {
+  const revokeUrls: string[] = [];
+  const [leftCrestImg, rightBadgeImg, partnerLogosImg] = await Promise.all([
+    template.showLeftCrest !== false || template.showWatermark
+      ? loadImageWithFallback(
+          template.leftCrestUrl || payloadLogoUrl,
+          DEFAULT_LEFT_CREST_URL,
+          revokeUrls
+        )
+      : Promise.resolve(null),
+    template.showRightBadge !== false
+      ? loadImageWithFallback(
+          template.rightBadgeUrl,
+          DEFAULT_RIGHT_BADGE_URL,
+          revokeUrls
+        )
+      : Promise.resolve(null),
+    template.showPartnerLogos !== false
+      ? loadImageWithFallback(
+          template.partnerLogosUrl,
+          DEFAULT_PARTNER_LOGOS_URL,
+          revokeUrls
+        )
+      : Promise.resolve(null),
+  ]);
+  return {
+    leftCrestImg,
+    rightBadgeImg,
+    partnerLogosImg,
+    cleanup: () => {
+      for (const u of revokeUrls) {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // ignore
+        }
+      }
+    },
+  };
+}
+
 /**
- * Generates a high-resolution (1600x1120) official certificate PNG using HTML5 Canvas
- * and triggers an immediate browser download.
+ * Renders a high-resolution (1600x1120) official certificate canvas matching the
+ * parchment-green-gold layout and triggers PNG or landscape A4 PDF download.
  */
 export async function downloadAndPrintCertificate(
-  template: CertificateTemplateConfig,
-  payload: PrintableCertificatePayload
+  rawTemplate: CertificateTemplateConfig,
+  payload: PrintableCertificatePayload,
+  format: 'png' | 'pdf' = 'png'
 ): Promise<void> {
+  let assetImgs: Awaited<ReturnType<typeof loadCertificateAssets>> | null = null;
   try {
-    const [crestImg, qrCanvas] = await Promise.all([
-      getCrestImage(),
-      generateCertificateQrCanvas(
-        {
-          certificateNumber: payload.certificateNumber,
-          studentName: payload.studentName,
-          studentRegId: payload.studentRegId,
-          section: payload.section || 'Section A',
-          examTitle: payload.examTitle,
-          subjectName: payload.subjectName,
-          scoreText: payload.scoreText,
-          grade: payload.grade,
-          issuedAt: payload.issuedAt,
-          verifiedAt: payload.verifiedAt || payload.issuedAt,
-          institutionName:
-            template.institutionName || 'Panimalar Engineering College',
-        },
-        240
-      ),
+    const template = normalizeCertificateTemplate(rawTemplate);
+    const qrColor = getCertificateQrThemeColor(template.accentTheme);
+    const [, loadedAssets, qrCanvas] = await Promise.all([
+      ensureFontsLoaded(),
+      loadCertificateAssets(template, payload.logoUrl),
+      template.showQrCode
+        ? generateCertificateQrCanvas(
+            {
+              certificateNumber: payload.certificateNumber,
+              studentName: payload.studentName,
+              studentRegId: payload.studentRegId,
+              section: payload.section || 'Section A',
+              examTitle: payload.examTitle,
+              subjectName: payload.subjectName,
+              scoreText: payload.scoreText,
+              grade: payload.grade,
+              issuedAt: payload.issuedAt,
+              verifiedAt: payload.verifiedAt || payload.issuedAt,
+              institutionName:
+                template.institutionName || 'Panimalar Engineering College',
+            },
+            240,
+            qrColor
+          )
+        : Promise.resolve(null),
     ]);
-    const canvas = renderCertificateToCanvas(
-      template,
-      payload,
-      crestImg,
-      qrCanvas
-    );
+    assetImgs = loadedAssets;
 
-    const dataUrl = canvas.toDataURL('image/png');
-    const link = document.createElement('a');
+    const canvas = renderCertificateToCanvas(template, payload, {
+      leftCrestImg: loadedAssets.leftCrestImg,
+      rightBadgeImg: loadedAssets.rightBadgeImg,
+      partnerLogosImg: loadedAssets.partnerLogosImg,
+      qrCanvas,
+    });
+
     const cleanName = payload.studentName
       .replace(/[^a-zA-Z0-9_-]/g, '_')
       .replace(/_+/g, '_');
+
+    if (format === 'pdf') {
+      const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.96);
+      const pdfBlob = buildMultiPagePdfFromJpegs(
+        [dataUrlToUint8Array(jpegDataUrl)],
+        1600,
+        1120
+      );
+      const pdfUrl = URL.createObjectURL(pdfBlob);
+      const link = document.createElement('a');
+      link.download = `Certificate_${payload.certificateNumber}_${cleanName}.pdf`;
+      link.href = pdfUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(pdfUrl), 5000);
+      return;
+    }
+
+    const dataUrl = canvas.toDataURL('image/png');
+    const link = document.createElement('a');
     link.download = `Certificate_${payload.certificateNumber}_${cleanName}.png`;
     link.href = dataUrl;
     document.body.appendChild(link);
@@ -469,29 +847,36 @@ export async function downloadAndPrintCertificate(
     document.body.removeChild(link);
   } catch {
     // Fallback if canvas fails
+  } finally {
+    assetImgs?.cleanup();
   }
 }
 
 export async function downloadCertificateRecord(
   template: CertificateTemplateConfig,
   cert: CertificateRecord,
-  sectionLabel?: string
+  sectionLabel?: string,
+  format: 'png' | 'pdf' = 'png',
+  logoUrl?: string
 ): Promise<void> {
-  await downloadAndPrintCertificate(template, {
-    certificateNumber: cert.certificateNumber,
-    studentName: cert.studentName,
-    studentRegId: cert.studentRegId,
-    section: sectionLabel || cert.section || 'Section A',
-    examTitle: cert.examTitle,
-    subjectName: cert.subjectName,
-    scoreText: `${cert.score} / ${cert.maxScore} (${cert.percentage}%)`,
-    grade: cert.grade,
-    issuedAt: cert.issuedAt,
-    verifiedAt: cert.verifiedAt || cert.issuedAt,
-    remarks:
-      cert.customRemarks ||
-      'Awarded for passing the proctored examination with verified distinction.',
-  });
+  await downloadAndPrintCertificate(
+    template,
+    {
+      certificateNumber: cert.certificateNumber,
+      studentName: cert.studentName,
+      studentRegId: cert.studentRegId,
+      section: sectionLabel || cert.section || 'Section A',
+      examTitle: cert.examTitle,
+      subjectName: cert.subjectName,
+      scoreText: `${cert.score} / ${cert.maxScore} (${cert.percentage}%)`,
+      grade: cert.grade,
+      issuedAt: cert.issuedAt,
+      verifiedAt: cert.verifiedAt || cert.issuedAt,
+      remarks: cert.customRemarks,
+      logoUrl,
+    },
+    format
+  );
 }
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
@@ -531,24 +916,14 @@ function buildMultiPagePdfFromJpegs(
     currentOffset += bytes.length;
   };
 
-  // PDF Header (with binary comment marker)
   pushStr('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
 
   const numPages = jpegPages.length;
-  // Object numbering:
-  // 1: Catalog
-  // 2: Pages
-  // For each page i (0 .. numPages - 1):
-  //   pageObjId = 3 + i * 3
-  //   contentObjId = 4 + i * 3
-  //   imageObjId = 5 + i * 3
   const totalObjects = 2 + numPages * 3;
 
-  // Object 1: Catalog
   offsets[1] = currentOffset;
   pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
 
-  // Object 2: Pages
   const kidsRefs = Array.from(
     { length: numPages },
     (_, i) => `${3 + i * 3} 0 R`
@@ -558,20 +933,17 @@ function buildMultiPagePdfFromJpegs(
     `2 0 obj\n<< /Type /Pages /Kids [ ${kidsRefs} ] /Count ${numPages} >>\nendobj\n`
   );
 
-  // Page, Content Stream, and Image XObject for each certificate
   for (let i = 0; i < numPages; i++) {
     const pageObjId = 3 + i * 3;
     const contentObjId = 4 + i * 3;
     const imageObjId = 5 + i * 3;
     const jpegBytes = jpegPages[i];
 
-    // Page Object
     offsets[pageObjId] = currentOffset;
     pushStr(
       `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidthPt} ${pageHeightPt}] /Resources << /XObject << /Im${i} ${imageObjId} 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`
     );
 
-    // Content Stream (scales the 1600x1120 certificate across the landscape PDF page)
     const contentStream = `q\n${pageWidthPt} 0 0 ${pageHeightPt} 0 0 cm\n/Im${i} Do\nQ\n`;
     const contentBytes = encoder.encode(contentStream);
     offsets[contentObjId] = currentOffset;
@@ -581,7 +953,6 @@ function buildMultiPagePdfFromJpegs(
     pushBytes(contentBytes);
     pushStr('\nendstream\nendobj\n');
 
-    // Image XObject (DCTDecode raw JPEG)
     offsets[imageObjId] = currentOffset;
     pushStr(
       `${imageObjId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${imgWidthPx} /Height ${imgHeightPx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`
@@ -590,7 +961,6 @@ function buildMultiPagePdfFromJpegs(
     pushStr('\nendstream\nendobj\n');
   }
 
-  // Cross-Reference Table (xref)
   const xrefOffset = currentOffset;
   pushStr(`xref\n0 ${totalObjects + 1}\n`);
   pushStr('0000000000 65535 f \n');
@@ -599,7 +969,6 @@ function buildMultiPagePdfFromJpegs(
     pushStr(`${paddedOffset} 00000 n \n`);
   }
 
-  // Trailer
   pushStr(
     `trailer\n<< /Size ${totalObjects + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
   );
@@ -608,65 +977,79 @@ function buildMultiPagePdfFromJpegs(
 }
 
 /**
- * Renders all passed student certificates for a selected section (or all sections)
+ * Renders all eligible student certificates for a selected section (or all sections)
  * and downloads them in ONE combined multi-page PDF document.
  */
 export async function downloadBatchCertificates(
-  template: CertificateTemplateConfig,
+  rawTemplate: CertificateTemplateConfig,
   certs: CertificateRecord[],
   onProgress?: (current: number, total: number) => void,
-  sectionLabel = 'All_Sections'
+  sectionLabel = 'All_Sections',
+  logoUrl?: string
 ): Promise<number> {
   if (certs.length === 0) return 0;
-  const crestImg = await getCrestImage();
+  const template = normalizeCertificateTemplate(rawTemplate);
+  await ensureFontsLoaded();
+  const assetImgs = await loadCertificateAssets(template, logoUrl);
+  const qrColor = getCertificateQrThemeColor(template.accentTheme);
   const jpegPages: Uint8Array[] = [];
   const total = certs.length;
 
-  for (let i = 0; i < total; i++) {
-    onProgress?.(i + 1, total);
-    const cert = certs[i];
-    const scoreText = `${cert.score} / ${cert.maxScore} (${cert.percentage}%)`;
-    const qrCanvas = await generateCertificateQrCanvas(
-      {
-        certificateNumber: cert.certificateNumber,
-        studentName: cert.studentName,
-        studentRegId: cert.studentRegId,
-        section: cert.section || sectionLabel.replace('_', ' '),
-        examTitle: cert.examTitle,
-        subjectName: cert.subjectName,
-        scoreText,
-        grade: cert.grade,
-        issuedAt: cert.issuedAt,
-        verifiedAt: cert.verifiedAt || cert.issuedAt,
-        institutionName:
-          template.institutionName || 'Panimalar Engineering College',
-      },
-      240
-    );
-    const canvas = renderCertificateToCanvas(
-      template,
-      {
-        certificateNumber: cert.certificateNumber,
-        studentName: cert.studentName,
-        studentRegId: cert.studentRegId,
-        section: cert.section || sectionLabel.replace('_', ' '),
-        examTitle: cert.examTitle,
-        subjectName: cert.subjectName,
-        scoreText,
-        grade: cert.grade,
-        issuedAt: cert.issuedAt,
-        verifiedAt: cert.verifiedAt || cert.issuedAt,
-        remarks:
-          cert.customRemarks ||
-          'Awarded for passing the proctored examination with verified distinction.',
-      },
-      crestImg,
-      qrCanvas
-    );
-    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.94);
-    jpegPages.push(dataUrlToUint8Array(jpegDataUrl));
-    // Yield briefly so the UI progress indicator updates smoothly
-    await new Promise((res) => setTimeout(res, 25));
+  try {
+    for (let i = 0; i < total; i++) {
+      onProgress?.(i + 1, total);
+      const cert = certs[i];
+      const scoreText = `${cert.score} / ${cert.maxScore} (${cert.percentage}%)`;
+      const qrCanvas = template.showQrCode
+        ? await generateCertificateQrCanvas(
+            {
+              certificateNumber: cert.certificateNumber,
+              studentName: cert.studentName,
+              studentRegId: cert.studentRegId,
+              section: cert.section || sectionLabel.replace('_', ' '),
+              examTitle: cert.examTitle,
+              subjectName: cert.subjectName,
+              scoreText,
+              grade: cert.grade,
+              issuedAt: cert.issuedAt,
+              verifiedAt: cert.verifiedAt || cert.issuedAt,
+              institutionName:
+                template.institutionName || 'Panimalar Engineering College',
+            },
+            240,
+            qrColor
+          )
+        : null;
+
+      const canvas = renderCertificateToCanvas(
+        template,
+        {
+          certificateNumber: cert.certificateNumber,
+          studentName: cert.studentName,
+          studentRegId: cert.studentRegId,
+          section: cert.section || sectionLabel.replace('_', ' '),
+          examTitle: cert.examTitle,
+          subjectName: cert.subjectName,
+          scoreText,
+          grade: cert.grade,
+          issuedAt: cert.issuedAt,
+          verifiedAt: cert.verifiedAt || cert.issuedAt,
+          remarks: cert.customRemarks,
+          logoUrl,
+        },
+        {
+          leftCrestImg: assetImgs.leftCrestImg,
+          rightBadgeImg: assetImgs.rightBadgeImg,
+          partnerLogosImg: assetImgs.partnerLogosImg,
+          qrCanvas,
+        }
+      );
+      const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.94);
+      jpegPages.push(dataUrlToUint8Array(jpegDataUrl));
+      await new Promise((res) => setTimeout(res, 25));
+    }
+  } finally {
+    assetImgs.cleanup();
   }
 
   const pdfBlob = buildMultiPagePdfFromJpegs(jpegPages, 1600, 1120);
@@ -675,7 +1058,7 @@ export async function downloadBatchCertificates(
     .replace(/[^a-zA-Z0-9_-]/g, '_')
     .replace(/_+/g, '_');
   const link = document.createElement('a');
-  link.download = `Certificates_${cleanSection}_${total}_Passed_Students.pdf`;
+  link.download = `Certificates_${cleanSection}_${total}_Students.pdf`;
   link.href = pdfUrl;
   document.body.appendChild(link);
   link.click();
@@ -684,5 +1067,3 @@ export async function downloadBatchCertificates(
 
   return total;
 }
-
-

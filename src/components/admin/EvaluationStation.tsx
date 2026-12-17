@@ -21,6 +21,7 @@ import {
   normalizeSection,
   evaluateStudentExamRetakeState,
 } from '../../services/examStore.ts';
+import { toastSuccess } from '../../services/toastStore.ts';
 
 interface EvaluationStationProps {
   viewMode?: 'evaluations' | 'submissions';
@@ -83,7 +84,6 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
   const [feedbackDraft, setFeedbackDraft] = useState<string>(
     state.attempts[0]?.overallFeedback || ''
   );
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [confirmDeleteAttemptId, setConfirmDeleteAttemptId] = useState<
     string | null
   >(null);
@@ -317,8 +317,9 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
       marks,
       feedback
     );
-    setSavedNotice(
-      'Score updated in rubric. Passing candidates automatically receive an attached certificate.'
+    toastSuccess(
+      'Score Updated',
+      'Saved in rubric. Eligible candidates automatically receive an attached certificate.'
     );
   };
 
@@ -331,12 +332,16 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
     const updatedAttempt = examStore
       .getState()
       .attempts.find((a) => a.id === activeAttempt.id);
-    if (updatedAttempt?.passed) {
-      setSavedNotice(
-        `Published official result for ${activeAttempt.studentName}! Achievement certificate has been automatically filled and attached to the student's result.`
+    if (updatedAttempt && examStore.isAttemptEligibleForCertificate(updatedAttempt)) {
+      toastSuccess(
+        'Result Published',
+        `${activeAttempt.studentName}'s ${
+          updatedAttempt.passed ? 'Achievement' : 'Participation'
+        } certificate has been automatically attached.`
       );
     } else {
-      setSavedNotice(
+      toastSuccess(
+        'Result Published',
         `Published official result for ${activeAttempt.studentName}.`
       );
     }
@@ -375,22 +380,6 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
           </button>
         )}
       </div>
-
-      {savedNotice && (
-        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>{savedNotice}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSavedNotice(null)}
-            className="text-xs font-bold underline cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* Enhanced Filter Bar: Exam + Student Section + Passed / Failed / Not Completed */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3.5 shadow-xs">
@@ -476,8 +465,9 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
               type="button"
               onClick={() => {
                 examStore.publishAllExamResults(examFilter);
-                setSavedNotice(
-                  'All attempts for this examination have been published and passing certificates attached.'
+                toastSuccess(
+                  'All Results Published',
+                  'All attempts for this examination have been published and certificates attached.'
                 );
               }}
               className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
@@ -761,8 +751,9 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                             'Unlocked directly by Administrator from Evaluation Station.'
                           );
                           if (res.ok) {
-                            setSavedNotice(
-                              `Unlocked one-time retake for ${activeAttempt.studentName} on "${activeAttempt.examTitle}". Previous attempt remains in history.`
+                            toastSuccess(
+                              'Retake Unlocked',
+                              `Granted one-time retake for ${activeAttempt.studentName} on "${activeAttempt.examTitle}".`
                             );
                           }
                         }}
@@ -790,8 +781,9 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                             setConfirmDeleteAttemptId(null);
                             if (ok) {
                               setSelectedItemId('');
-                              setSavedNotice(
-                                `Deleted evaluation & result record for ${studentName}.`
+                              toastSuccess(
+                                'Record Deleted',
+                                `Removed evaluation record for ${studentName}.`
                               );
                             }
                           }}
@@ -822,7 +814,7 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
             </div>
 
             {/* Automatic Certificate Attachment Status Banner */}
-            {activeAttempt.passed ? (
+            {examStore.isAttemptEligibleForCertificate(activeAttempt) ? (
               <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
@@ -830,18 +822,20 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                   </div>
                   <div>
                     <div className="text-xs font-extrabold text-emerald-950">
-                      Candidate Passed — Certificate Automatically Attached (
-                      {attachedCert?.certificateNumber || 'Issued'})
+                      {activeAttempt.passed
+                        ? 'Candidate Passed — Certificate Automatically Attached'
+                        : 'Submitted — Participation Certificate Automatically Attached'}{' '}
+                      ({attachedCert?.certificateNumber || 'Issued'})
                     </div>
                     <div className="text-[11px] text-emerald-800">
-                      This passing candidate’s official certificate is
+                      This eligible candidate’s official certificate is
                       automatically filled and attached to their result report.
                     </div>
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-700 text-[11px] font-bold shrink-0">
                   <FileCheck2 className="w-3.5 h-3.5" />
-                  {attachedCert?.grade || 'Pass'}
+                  {attachedCert?.grade || (activeAttempt.passed ? 'Pass' : 'Participant')}
                 </span>
               </div>
             ) : (
@@ -850,8 +844,9 @@ export const EvaluationStation: React.FC<EvaluationStationProps> = () => {
                 <div>
                   <strong>Below Passing Threshold:</strong> Candidate scored{' '}
                   {activeAttempt.totalScore}/{activeAttempt.maxScore} (
-                  {activeAttempt.percentage}%). Certificates are only attached
-                  automatically for candidates who pass.
+                  {activeAttempt.percentage}%). Under this exam&apos;s current
+                  passing rule, certificates are only attached for candidates who
+                  pass.
                 </div>
               </div>
             )}

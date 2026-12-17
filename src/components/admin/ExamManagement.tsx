@@ -83,6 +83,9 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
     ...availableSections,
   ]);
   const [webcamProctoring, setWebcamProctoring] = useState<boolean>(true);
+  const [certificateEligibility, setCertificateEligibility] = useState<
+    'passed' | 'submitted'
+  >('passed');
   const [autoPublishAt, setAutoPublishAt] = useState<string>('');
 
   useEffect(() => {
@@ -129,6 +132,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
     setStatus('Published');
     setAssignedCohorts(defaultCohorts);
     setWebcamProctoring(defaultSub ? defaultSub.webcamProctoring : true);
+    setCertificateEligibility('passed');
     setAutoPublishAt('');
     setShowCreateModal(true);
   };
@@ -151,6 +155,9 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
     setStatus(exam.status);
     setAssignedCohorts(normalizeAndDedupeSections(exam.assignedCohorts));
     setWebcamProctoring(exam.webcamProctoring);
+    setCertificateEligibility(
+      exam.certificateEligibility === 'submitted' ? 'submitted' : 'passed'
+    );
     setAutoPublishAt(exam.autoPublishAt || '');
     setShowCreateModal(true);
   };
@@ -226,6 +233,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
         assignedCohorts: cleanCohorts,
         assignedStudentIds: nextAssignedStudentIds,
         webcamProctoring,
+        certificateEligibility,
         autoPublishAt: autoPublishAt || undefined,
       });
       showBannerMessage(`Updated examination "${title.trim()}" successfully.`);
@@ -247,6 +255,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
         assignedStudentIds: matchingStudentIds,
         assignedCohorts: cleanCohorts,
         webcamProctoring,
+        certificateEligibility,
         autoPublishAt: autoPublishAt || undefined,
       });
       setSelectedExamForAssign(created.id);
@@ -1316,6 +1325,12 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                           </span>
                         </>
                       )}
+                      <span>·</span>
+                      <span className="text-slate-600 dark:text-slate-300 font-medium">
+                        {exam.certificateEligibility === 'submitted'
+                          ? 'Participation Cert: All Submitted'
+                          : 'Cert: Passed Only'}
+                      </span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1637,21 +1652,47 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                <div>
-                  <div className="text-xs font-bold text-slate-900">
-                    Fullscreen & AI Webcam Proctoring Lock
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Fullscreen &amp; AI Webcam Proctoring Lock
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Enforces fullscreen mode and tab-switch alerts
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    Enforces fullscreen mode, tab-switch violation alerts, and live webcam feed
-                  </div>
+                  <input
+                    type="checkbox"
+                    checked={webcamProctoring}
+                    onChange={(e) => setWebcamProctoring(e.target.checked)}
+                    className="w-4 h-4 rounded text-blue-600 cursor-pointer shrink-0 ml-2"
+                  />
                 </div>
-                <input
-                  type="checkbox"
-                  checked={webcamProctoring}
-                  onChange={(e) => setWebcamProctoring(e.target.checked)}
-                  className="w-4 h-4 rounded text-blue-600 cursor-pointer"
-                />
+
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <label
+                    htmlFor="exam-cert-eligibility"
+                    className="block text-xs font-bold text-slate-900 mb-1"
+                  >
+                    Certificate Eligibility Rule
+                  </label>
+                  <select
+                    id="exam-cert-eligibility"
+                    value={certificateEligibility}
+                    onChange={(e) =>
+                      setCertificateEligibility(
+                        e.target.value === 'submitted' ? 'submitted' : 'passed'
+                      )
+                    }
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-900"
+                  >
+                    <option value="passed">Passed Candidates Only</option>
+                    <option value="submitted">
+                      All Submitted Participants (Certificate of Participation)
+                    </option>
+                  </select>
+                </div>
               </div>
 
               <div>

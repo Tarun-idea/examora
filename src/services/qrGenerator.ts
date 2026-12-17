@@ -45,16 +45,37 @@ export function buildCertificateQrText(input: CertificateQrDataInput): string {
   return lines.join('\n');
 }
 
+export function getCertificateQrThemeColor(
+  accentTheme?: 'parchment' | 'amber' | 'blue' | 'emerald' | 'indigo'
+): string {
+  switch (accentTheme) {
+    case 'parchment':
+      return '#0D3B2E';
+    case 'blue':
+      return '#1E3A8A';
+    case 'amber':
+      return '#92400E';
+    case 'indigo':
+      return '#312E81';
+    case 'emerald':
+    default:
+      return '#064E3B';
+  }
+}
+
 /**
  * Generates a Base64 PNG Data URL (`data:image/png;base64,...`) for the student certificate QR code.
  */
 export async function generateCertificateQrBase64(
   input: CertificateQrDataInput,
-  sizeOrColor: number | string = '#064E3B'
+  sizeOrColor: number | string = '#064E3B',
+  explicitDarkColor?: string
 ): Promise<string> {
   const qrText = buildCertificateQrText(input);
   const width = typeof sizeOrColor === 'number' ? sizeOrColor : 240;
-  const darkColor = typeof sizeOrColor === 'string' ? sizeOrColor : '#064E3B';
+  const darkColor =
+    explicitDarkColor ||
+    (typeof sizeOrColor === 'string' ? sizeOrColor : '#064E3B');
 
   return QRCode.toDataURL(qrText, {
     errorCorrectionLevel: 'M',
@@ -78,11 +99,14 @@ export const generateCertificateQrDataUrl = generateCertificateQrBase64;
  */
 export async function generateCertificateQrCanvas(
   input: CertificateQrDataInput,
-  sizeOrColor: number | string = '#064E3B'
+  sizeOrColor: number | string = '#064E3B',
+  explicitDarkColor?: string
 ): Promise<HTMLCanvasElement> {
   const qrText = buildCertificateQrText(input);
   const width = typeof sizeOrColor === 'number' ? sizeOrColor : 240;
-  const darkColor = typeof sizeOrColor === 'string' ? sizeOrColor : '#064E3B';
+  const darkColor =
+    explicitDarkColor ||
+    (typeof sizeOrColor === 'string' ? sizeOrColor : '#064E3B');
   const qrCanvas = document.createElement('canvas');
   await QRCode.toCanvas(qrCanvas, qrText, {
     errorCorrectionLevel: 'M',

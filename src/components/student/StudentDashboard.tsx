@@ -29,9 +29,17 @@ import {
   UserProfile,
   examStore,
   Exam,
+  CertificateRecord,
+  isAttemptEligibleForCertificate,
   normalizeSection,
   evaluateStudentExamRetakeState,
 } from '../../services/examStore.ts';
+import { normalizeCertificateTemplate } from '../../utils/certificateTemplateDefaults.ts';
+import { OfficialCertificateSheet } from '../common/OfficialCertificateSheet.tsx';
+import {
+  generateCertificateQrBase64,
+  getCertificateQrThemeColor,
+} from '../../services/qrGenerator.ts';
 import { downloadCertificateRecord } from '../../utils/certificateDownload.ts';
 import { HallTicketModal } from './HallTicketModal.tsx';
 import { sanitizeClientUrl } from '../../utils/csvSafe.ts';
@@ -54,6 +62,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const state = examStore.getState();
   const [confirmStartExam, setConfirmStartExam] = useState<Exam | null>(null);
   const [hallTicketExam, setHallTicketExam] = useState<Exam | null>(null);
+  const [previewCert, setPreviewCert] = useState<CertificateRecord | null>(
+    null
+  );
+  const [previewCertQr, setPreviewCertQr] = useState<string>('');
   const [retakeRequestExam, setRetakeRequestExam] = useState<Exam | null>(null);
   const [retakeReason, setRetakeReason] = useState<string>('');
   const [retakeFormError, setRetakeFormError] = useState<string | null>(null);
@@ -180,7 +192,42 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   });
   const publishedAttempts = myAttempts.filter((a) => a.status === 'published');
 
-  // Ensure every passed attempt has a certificate available for this student (excluding Draft exams and failed attempts)
+  const normalizedCertTpl = normalizeCertificateTemplate(
+    state.certificateTemplate
+  );
+
+  // Generate QR for preview modal only if enabled on template
+  useEffect(() => {
+    if (!previewCert || !normalizedCertTpl.showQrCode) {
+      setPreviewCertQr('');
+      return;
+    }
+    let active = true;
+    generateCertificateQrBase64(
+      {
+        certificateNumber: previewCert.certificateNumber,
+        studentName: previewCert.studentName,
+        studentRegId: previewCert.studentRegId,
+        section: previewCert.section || `Section ${section}`,
+        examTitle: previewCert.examTitle,
+        subjectName: previewCert.subjectName,
+        scoreText: `${previewCert.score} / ${previewCert.maxScore} (${previewCert.percentage}%)`,
+        grade: previewCert.grade,
+        issuedAt: previewCert.issuedAt,
+        verifiedAt: previewCert.verifiedAt || previewCert.issuedAt,
+        institutionName: normalizedCertTpl.institutionName,
+      },
+      220,
+      getCertificateQrThemeColor(normalizedCertTpl.accentTheme)
+    ).then((url) => {
+      if (active) setPreviewCertQr(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [previewCert, normalizedCertTpl.showQrCode, normalizedCertTpl.accentTheme, normalizedCertTpl.institutionName, section]);
+
+  // Ensure every eligible attempt has a certificate available for this student (excluding Draft & ineligible failed attempts)
   const myCertificates = state.certificates.filter((c) => {
     const belongsToStudent =
       c.studentId === currentUser.id ||
@@ -190,7 +237,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     const parentExam = state.exams.find((e) => e.id === c.examId);
     if (parentExam && isDraftExam(parentExam.status)) return false;
     const matchingAttempt = state.attempts.find((a) => a.id === c.attemptId);
-    if (matchingAttempt && !matchingAttempt.passed) return false;
+    if (
+      matchingAttempt &&
+      !isAttemptEligibleForCertificate(matchingAttempt, state.exams)
+    ) {
+      return false;
+    }
     return true;
   });
   const maxViolationsLimit = Math.max(
@@ -1090,6 +1142,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   onChange={(e) => setGender(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900"
                 >
+                  <option value="">Select Gender</option>
                   <option value="Female">Female</option>
                   <option value="Male">Male</option>
                   <option value="Non-Binary">Non-Binary</option>
@@ -1337,81 +1390,180 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   // 3. STUDENT CERTIFICATES TAB
   if (activeTab === 'student-certificates') {
+    const resolvedStudentSection = `Section ${section}`;
     return (
       <div className="max-w-[1480px] w-full mx-auto space-y-6">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">
-            My Achievement Certificates
+          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+            My Certificates
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Official certificates automatically filled and attached when you
-            pass an examination.
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-300 mt-1">
+            Official certificates automatically issued upon qualifying or participating in an examination.
           </p>
         </div>
 
         {myCertificates.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {myCertificates.map((cert) => (
-              <div
-                key={cert.id}
-                className="bg-white rounded-3xl border-2 border-blue-200 p-6 shadow-sm space-y-4"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    {state.settings.collegeLogoUrl && (
-                      <img
-                        src={state.settings.collegeLogoUrl}
-                        alt="College Logo"
-                        className="w-6 h-6 rounded-md object-contain"
-                      />
+            {myCertificates.map((cert) => {
+              const certSection = cert.section
+                ? `Section ${normalizeSection(cert.section)}`
+                : resolvedStudentSection;
+              return (
+                <div
+                  key={cert.id}
+                  className="bg-white dark:bg-[#0E1132] rounded-3xl border-2 border-blue-200 dark:border-purple-500/35 p-6 shadow-sm space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      {normalizedCertTpl.showSerialId && (
+                        <span className="text-xs font-mono font-bold text-blue-600 dark:text-cyan-300">
+                          {cert.certificateNumber}
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded-md bg-violet-50 dark:bg-purple-500/20 border border-violet-200 dark:border-purple-400/35 text-[11px] font-bold text-violet-700 dark:text-purple-200">
+                        {certSection}
+                      </span>
+                    </div>
+                    {normalizedCertTpl.showScoreAndGrade && (
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-500/20 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                        {cert.grade}
+                      </span>
                     )}
-                    <span className="text-xs font-mono font-bold text-blue-600">
-                      {cert.certificateNumber}
-                    </span>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-xs font-bold text-emerald-700">
-                    {cert.grade}
-                  </span>
-                </div>
-                <div>
-                  <div className="text-[11px] font-bold uppercase text-slate-400">
-                    {state.settings.institutionName}
+                  <div>
+                    <div className="text-[11px] font-bold uppercase text-slate-400 dark:text-slate-400">
+                      {normalizedCertTpl.institutionName ||
+                        state.settings.institutionName}
+                    </div>
+                    <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      {cert.examTitle}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-300 mt-0.5">
+                      Candidate: <strong>{cert.studentName}</strong>
+                      {normalizedCertTpl.showScoreAndGrade
+                        ? ` · Score: ${cert.score} / ${cert.maxScore} (${cert.percentage}%)`
+                        : ''}
+                      {' · '}Issued {cert.issuedAt}
+                    </p>
                   </div>
-                  <h2 className="text-lg font-extrabold text-slate-900">
-                    {cert.examTitle}
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Candidate: <strong>{cert.studentName}</strong> · Score:{' '}
-                    {cert.score} / {cert.maxScore} ({cert.percentage}%) · Issued{' '}
-                    {cert.issuedAt}
-                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCertificateRecord(
+                          normalizedCertTpl,
+                          cert,
+                          certSection,
+                          'png',
+                          state.settings.collegeLogoUrl
+                        )
+                      }
+                      className="w-full py-2.5 px-3 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download PNG
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCertificateRecord(
+                          normalizedCertTpl,
+                          cert,
+                          certSection,
+                          'pdf',
+                          state.settings.collegeLogoUrl
+                        )
+                      }
+                      className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewCert(cert)}
+                      className="w-full py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      View Sheet
+                    </button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              );
+            })}
+          </div>
+        ) : (
+          <div className="bg-white dark:bg-[#0E1132] rounded-3xl border border-slate-200/80 dark:border-purple-500/30 p-12 text-center text-slate-500 dark:text-slate-300 text-sm">
+            No published certificates yet. Complete an examination to receive your certificate automatically when eligible!
+          </div>
+        )}
+
+        {previewCert && (
+          <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+            <div className="bg-white dark:bg-[#0E1132] rounded-3xl max-w-4xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-7 shadow-2xl border border-slate-200 dark:border-purple-500/35 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  {normalizedCertTpl.certificateTitle}{' '}
+                  {normalizedCertTpl.certificateSubtitle || ''}
+                </div>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() =>
-                      downloadCertificateRecord(state.certificateTemplate, cert)
+                      downloadCertificateRecord(
+                        normalizedCertTpl,
+                        previewCert,
+                        previewCert.section || resolvedStudentSection,
+                        'png',
+                        state.settings.collegeLogoUrl
+                      )
                     }
-                    className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    Download Certificate
+                    PNG
                   </button>
                   <button
                     type="button"
-                    onClick={() => onViewResults(cert.attemptId)}
-                    className="w-full py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                    onClick={() =>
+                      downloadCertificateRecord(
+                        normalizedCertTpl,
+                        previewCert,
+                        previewCert.section || resolvedStudentSection,
+                        'pdf',
+                        state.settings.collegeLogoUrl
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                   >
-                    Inspect Full Score Report
+                    PDF
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Close certificate preview"
+                    onClick={() => setPreviewCert(null)}
+                    className="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
                   </button>
                 </div>
               </div>
-            ))}
-          </div>
-        ) : (
-          <div className="bg-white rounded-3xl border border-slate-200/80 p-12 text-center text-slate-500 text-sm">
-            No published achievement certificates yet. Complete and pass an
-            examination to receive your certificate automatically!
+              <OfficialCertificateSheet
+                template={normalizedCertTpl}
+                payload={{
+                  certificateNumber: previewCert.certificateNumber,
+                  studentName: previewCert.studentName,
+                  studentRegId: previewCert.studentRegId,
+                  section: previewCert.section || resolvedStudentSection,
+                  examTitle: previewCert.examTitle,
+                  subjectName: previewCert.subjectName,
+                  scoreText: `${previewCert.score} / ${previewCert.maxScore} (${previewCert.percentage}%)`,
+                  grade: previewCert.grade,
+                  issuedAt: previewCert.issuedAt,
+                  remarks: previewCert.customRemarks,
+                }}
+                qrDataUrl={previewCertQr}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -1674,12 +1826,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   </p>
                 </div>
 
-                {att.passed && (
+                {isAttemptEligibleForCertificate(att, state.exams) && (
                   <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center gap-2 text-xs font-bold text-emerald-800">
                     <Award className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span>
-                      Official Achievement Certificate Automatically Attached to
-                      Result
+                      {att.passed
+                        ? 'Official Certificate Automatically Attached to Result'
+                        : 'Certificate of Participation Automatically Attached to Result'}
                     </span>
                   </div>
                 )}
@@ -1705,9 +1858,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   }
 
   // DEFAULT: STUDENT DASHBOARD ('student-dashboard')
+  const assignedExamIdSet = new Set(assignedExams.map((e) => e.id));
+  const attemptedAssignedExamCount = new Set(
+    myAttempts
+      .filter((a) => assignedExamIdSet.has(a.examId))
+      .map((a) => a.examId)
+  ).size;
   const studentProgressPct =
     assignedExams.length > 0
-      ? Math.min(100, Math.round((myAttempts.length / assignedExams.length) * 100))
+      ? Math.min(
+          100,
+          Math.round((attemptedAssignedExamCount / assignedExams.length) * 100)
+        )
       : 0;
   const studentCertRatePct =
     myAttempts.length > 0
@@ -1859,7 +2021,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div>
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                   <span>
-                    Examinations Attempted ({myAttempts.length}/{assignedExams.length})
+                    Examinations Attempted ({attemptedAssignedExamCount}/{assignedExams.length})
                   </span>
                   <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {studentProgressPct}%

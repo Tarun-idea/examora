@@ -28,6 +28,7 @@ import {
   normalizeCountryCodeList,
 } from './serverPrivacy.ts';
 import type { ProgrammingLanguage } from './src/utils/examLogic.ts';
+import { normalizeCertificateTemplate } from './src/utils/certificateTemplateDefaults.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1110,15 +1111,12 @@ function mergeServerStates(
   const incomingTemplateTime = canMutateAdminData
     ? Number(incoming.templateUpdatedAt || 0)
     : 0;
-  const certificateTemplate = canMutateAdminData
-    ? {
-        ...(current.certificateTemplate || {}),
-        ...(incoming.certificateTemplate || {}),
-      }
-    : {
-        ...(incoming.certificateTemplate || {}),
-        ...(current.certificateTemplate || {}),
-      };
+  const rawServerTemplate = canMutateAdminData
+    ? incoming.certificateTemplate || current.certificateTemplate
+    : current.certificateTemplate || incoming.certificateTemplate;
+  const certificateTemplate = normalizeCertificateTemplate(
+    rawServerTemplate as any
+  );
 
   return {
     subjects,
@@ -1191,6 +1189,7 @@ async function startServer() {
         "img-src 'self' data: blob: https:",
         "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss: ws:",
         "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+        "manifest-src 'self'",
         "object-src 'none'",
         "base-uri 'self'",
       ].join('; ')
@@ -1209,6 +1208,51 @@ async function startServer() {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send('User-agent: *\nDisallow: /\n');
+  });
+
+  // Serve PWA Web App Manifest cleanly across both dev middleware mode and production builds
+  app.get('/manifest.webmanifest', (_req, res) => {
+    const distManifest = path.join(__dirname, 'dist', 'manifest.webmanifest');
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    if (fs.existsSync(distManifest)) {
+      res.sendFile(distManifest);
+      return;
+    }
+    res.json({
+      name: 'ExamFlow – Institutional Examination Portal',
+      short_name: 'ExamFlow',
+      description:
+        'Cloud-based examination and automated programming evaluation portal with fullscreen proctoring, automated grading, Hall Tickets, and verifiable certificates.',
+      theme_color: '#07081B',
+      background_color: '#07081B',
+      display: 'standalone',
+      orientation: 'any',
+      scope: '/',
+      start_url: '/',
+      id: '/',
+      categories: ['education', 'productivity'],
+      icons: [
+        {
+          src: '/icons/icon-192x192.png',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: '/icons/icon-512x512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: '/icons/icon-maskable-512x512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'maskable',
+        },
+      ],
+    });
   });
 
   // Block direct HTTP access to sensitive server/config/workspace files in both dev and prod modes
@@ -3687,27 +3731,42 @@ async function startServer() {
               : [];
             const incomingFaculty: any[] = Array.isArray(incomingState.faculty)
               ? incomingState.faculty.map((fac: any) => {
-                  if (
-                    (typeof fac?.password === 'string' && fac.password.trim()) ||
-                    (typeof fac?.passwordHash === 'string' && fac.passwordHash.trim())
-                  ) {
-                    return fac;
-                  }
                   const prevMatch = findCanonicalFaculty(
                     prevFaculty,
                     fac?.id,
                     fac?.staffId
                   );
+                  const hasNewPassword =
+                    (typeof fac?.password === 'string' && fac.password.trim()) ||
+                    (typeof fac?.passwordHash === 'string' &&
+                      fac.passwordHash.trim() &&
+                      fac.passwordHash.trim() !== prevMatch?.passwordHash);
+                  const statusDeactivated =
+                    prevMatch &&
+                    prevMatch.status !== 'Inactive' &&
+                    fac?.status === 'Inactive';
+                  const baseVersion = Math.max(
+                    1,
+                    Number(fac?.sessionVersion || 1),
+                    Number(prevMatch?.sessionVersion || 1)
+                  );
+                  const nextSessionVersion =
+                    hasNewPassword || statusDeactivated
+                      ? Math.max(baseVersion, Number(prevMatch?.sessionVersion || 1) + 1)
+                      : baseVersion;
+                  if (
+                    (typeof fac?.password === 'string' && fac.password.trim()) ||
+                    (typeof fac?.passwordHash === 'string' && fac.passwordHash.trim())
+                  ) {
+                    return { ...fac, sessionVersion: nextSessionVersion };
+                  }
                   return prevMatch?.passwordHash
                     ? {
                         ...fac,
                         passwordHash: prevMatch.passwordHash,
-                        sessionVersion: Math.max(
-                          Number(fac?.sessionVersion || 1),
-                          Number(prevMatch.sessionVersion || 1)
-                        ),
+                        sessionVersion: nextSessionVersion,
                       }
-                    : fac;
+                    : { ...fac, sessionVersion: nextSessionVersion };
                 })
               : prevFaculty;
             nextState = {
@@ -4009,27 +4068,38 @@ async function startServer() {
                 true
               );
 
-              // Auto-issue merit certificate on the server for any passed graded attempt (unless revoked by admin)
+              // Auto-issue certificate on the server for passed attempts OR exams configured for All Submitted Participants
+              const examsList = Array.isArray(nextState.exams) ? nextState.exams : [];
               for (const att of acceptedAttempts) {
+                const targetExam = examsList.find((e: any) => e?.id === att.examId);
+                const isEligibleForCert =
+                  Boolean(att.passed) ||
+                  targetExam?.certificateEligibility === 'submitted';
                 if (
-                  att.passed &&
+                  isEligibleForCert &&
                   (att.status === 'submitted' || att.status === 'published') &&
                   !deletedSet.has(`cert-revoked:${att.id}`) &&
                   !existingCertificates.some((c: any) => c?.attemptId === att.id)
                 ) {
-                  const grade =
-                    att.percentage >= 90
-                      ? 'A+ (Distinction)'
-                      : att.percentage >= 80
-                      ? 'A (First Class)'
-                      : att.percentage >= 70
-                      ? 'B+ (Merit)'
-                      : 'B (Pass)';
+                  const grade = !att.passed
+                    ? 'Participant'
+                    : att.percentage >= 90
+                    ? 'A+ (Distinction)'
+                    : att.percentage >= 80
+                    ? 'A (First Class)'
+                    : att.percentage >= 70
+                    ? 'B+ (Merit)'
+                    : 'B (Pass)';
+                  const maxCertSeq = existingCertificates.reduce((maxVal, c) => {
+                    const m = String(c?.certificateNumber || '').match(/-(\d+)$/);
+                    const n = m ? Number(m[1]) : 0;
+                    return Number.isFinite(n) && n > maxVal ? n : maxVal;
+                  }, existingCertificates.length);
                   existingCertificates.push({
                     id: `cert-auto-${att.id}`,
                     certificateNumber: `EF-2026-${String(att.subjectName || 'EXM')
                       .slice(0, 3)
-                      .toUpperCase()}-${String(existingCertificates.length + 1).padStart(3, '0')}`,
+                      .toUpperCase()}-${String(maxCertSeq + 1).padStart(3, '0')}`,
                     attemptId: att.id,
                     examId: att.examId,
                     examTitle: att.examTitle,
@@ -4044,8 +4114,9 @@ async function startServer() {
                     grade,
                     issuedAt: (att.submittedAt || new Date().toISOString()).split('T')[0],
                     publishedToStudent: true,
-                    customRemarks:
-                      'Awarded for passing the proctored examination with verified distinction.',
+                    customRemarks: att.passed
+                      ? 'Awarded for passing the proctored examination with verified distinction.'
+                      : 'Awarded for active participation and completion of the examination.',
                     updatedAtMs: Date.now(),
                   });
                 }
@@ -4250,8 +4321,31 @@ async function startServer() {
         immutable: true,
       })
     );
-    app.use(express.static(distPath, { maxAge: '1h' }));
+    app.use('/assets', express.static(PUBLIC_ASSETS_DIR, { maxAge: '1h' }));
+    app.use(
+      express.static(distPath, {
+        maxAge: '1h',
+        setHeaders(res, filePath) {
+          if (
+            filePath.endsWith('sw.js') ||
+            path.basename(filePath).startsWith('workbox-') ||
+            filePath.endsWith('index.html')
+          ) {
+            res.setHeader(
+              'Cache-Control',
+              'no-cache, no-store, must-revalidate'
+            );
+          } else if (filePath.endsWith('.webmanifest')) {
+            res.setHeader(
+              'Content-Type',
+              'application/manifest+json; charset=utf-8'
+            );
+          }
+        },
+      })
+    );
     app.use((_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else if (process.env.NODE_ENV === 'production') {

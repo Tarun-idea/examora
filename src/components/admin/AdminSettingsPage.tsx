@@ -32,6 +32,7 @@ import {
 import { preloadFirebaseModule } from '../../services/firebaseLoader.ts';
 import { ThemePreferenceSelector } from '../common/ThemeModeToggle.tsx';
 import { sanitizeClientUrl } from '../../utils/csvSafe.ts';
+import { toastSuccess, toastError } from '../../services/toastStore.ts';
 
 const ALLOWED_LOGO_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
@@ -90,7 +91,6 @@ export const AdminSettingsPage: React.FC = () => {
       ? state.settings.allowedCountries.join(', ')
       : 'IN'
   );
-  const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
   const [cloudSync, setCloudSync] = useState(() => examStore.getCloudSyncStatus());
   const [cloudBanner, setCloudBanner] = useState<{
@@ -116,16 +116,16 @@ export const AdminSettingsPage: React.FC = () => {
     setCloudBanner(null);
     const res = await examStore.restoreFromFirestoreCloud(forceAccountPicker);
     if (res.ok) {
-      setCloudBanner({
-        type: 'success',
-        text: res.message || 'Restored data from Firestore Cloud.',
-      });
+      const msg = res.message || 'Restored data from Firestore Cloud.';
+      toastSuccess('Cloud Restore Complete', msg);
     } else {
+      const errMsg = res.error || 'Could not restore data from Firestore Cloud.';
       setCloudBanner({
         type: 'error',
-        text: res.error || 'Could not restore data from Firestore Cloud.',
+        text: errMsg,
         canSwitchAccount: res.status === 'permission-denied',
       });
+      toastError('Cloud Restore Failed', errMsg);
     }
   };
 
@@ -133,20 +133,20 @@ export const AdminSettingsPage: React.FC = () => {
     setCloudBanner(null);
     const res = await examStore.backupToFirestoreCloud(forceAccountPicker);
     if (res.ok) {
-      setCloudBanner({
-        type: 'success',
-        text: res.message || 'Saved snapshot to Firestore Cloud.',
-      });
+      const msg = res.message || 'Saved snapshot to Firestore Cloud.';
+      toastSuccess('Cloud Backup Saved', msg);
     } else {
+      const errMsg = res.error || 'Could not save backup to Firestore Cloud.';
       setCloudBanner({
         type: 'error',
-        text: res.error || 'Could not save backup to Firestore Cloud.',
+        text: errMsg,
         canSwitchAccount: Boolean(
           res.error?.includes('authorized Administrator Google account') ||
             res.error?.includes('does not have Firestore Admin') ||
             res.error?.includes('cannot write to Firestore')
         ),
       });
+      toastError('Cloud Backup Failed', errMsg);
     }
   };
 
@@ -162,10 +162,8 @@ export const AdminSettingsPage: React.FC = () => {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setCloudBanner({
-      type: 'success',
-      text: `Downloaded full JSON backup (${formatPlatformCountsSummary(currentCounts)}).`,
-    });
+    const msg = `Downloaded full JSON backup (${formatPlatformCountsSummary(currentCounts)}).`;
+    toastSuccess('Backup Exported', msg);
   };
 
   const handleImportJsonBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -177,21 +175,17 @@ export const AdminSettingsPage: React.FC = () => {
       const text = await file.text();
       const res = await examStore.importFullBackupJson(text);
       if (res.ok) {
-        setCloudBanner({
-          type: 'success',
-          text: res.message || 'Backup restored from JSON file.',
-        });
+        const msg = res.message || 'Backup restored from JSON file.';
+        toastSuccess('Backup Imported', msg);
       } else {
-        setCloudBanner({
-          type: 'error',
-          text: res.error || 'Invalid JSON backup file.',
-        });
+        const errMsg = res.error || 'Invalid JSON backup file.';
+        setCloudBanner({ type: 'error', text: errMsg });
+        toastError('Import Failed', errMsg);
       }
     } catch {
-      setCloudBanner({
-        type: 'error',
-        text: 'Could not read the selected backup file.',
-      });
+      const errMsg = 'Could not read the selected backup file.';
+      setCloudBanner({ type: 'error', text: errMsg });
+      toastError('Import Failed', errMsg);
     }
   };
 
@@ -220,9 +214,9 @@ export const AdminSettingsPage: React.FC = () => {
       if (typeof reader.result === 'string') {
         setCollegeLogoUrl(reader.result);
         examStore.updateSettings({ collegeLogoUrl: reader.result });
-        setSavedBanner(
-          'Custom College Logo uploaded! Updated across Sidebar, Login Screen, Hall Tickets, and Certificates.'
-        );
+        const msg =
+          'Custom College Logo uploaded! Updated across Sidebar, Login Screen, Hall Tickets, and Certificates.';
+        toastSuccess('Logo Updated', msg);
       }
     };
     reader.readAsDataURL(file);
@@ -232,7 +226,8 @@ export const AdminSettingsPage: React.FC = () => {
     setLogoError(null);
     setCollegeLogoUrl('/assets/panimalar-crest.png');
     examStore.updateSettings({ collegeLogoUrl: '/assets/panimalar-crest.png' });
-    setSavedBanner('Restored official Panimalar Engineering College Crest.');
+    const msg = 'Restored official Panimalar Engineering College Crest.';
+    toastSuccess('Logo Reset', msg);
   };
 
   const handleSaveSettings = (e: React.FormEvent) => {
@@ -250,9 +245,9 @@ export const AdminSettingsPage: React.FC = () => {
       timezone: normalizeTimezoneValue(timezone),
       collegeLogoUrl,
     });
-    setSavedBanner(
-      'General institution details and official college logo saved across all portals, Hall Tickets, and Certificates.'
-    );
+    const msg =
+      'General institution details and official college logo saved across all portals, Hall Tickets, and Certificates.';
+    toastSuccess('Settings Saved', msg);
   };
 
   const handleSavePrivacySettings = (e: React.FormEvent) => {
@@ -274,8 +269,9 @@ export const AdminSettingsPage: React.FC = () => {
       enforceCountryRestriction,
       allowedCountries: finalCountries,
     });
-    setSavedBanner(
-      'Privacy and access security controls saved and enforced on the server.'
+    toastSuccess(
+      'Privacy Controls Saved',
+      'Portal visibility and security rules updated on the server.'
     );
   };
 
@@ -285,7 +281,9 @@ export const AdminSettingsPage: React.FC = () => {
     setPasswordSuccess(null);
 
     if (newPassword.trim().length < 8) {
-      setPasswordError('New administrator password must be at least 8 characters long.');
+      const msg = 'New administrator password must be at least 8 characters long.';
+      setPasswordError(msg);
+      toastError('Password Update Failed', msg);
       return;
     }
 
@@ -295,16 +293,19 @@ export const AdminSettingsPage: React.FC = () => {
       confirmPassword.trim()
     );
     if (!res.success) {
-      setPasswordError(res.error || 'Failed to update administrator password.');
+      const errMsg = res.error || 'Failed to update administrator password.';
+      setPasswordError(errMsg);
+      toastError('Password Update Failed', errMsg);
       return;
     }
 
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
-    setPasswordSuccess(
-      'Administrator password updated and hashed securely on the server!'
-    );
+    const successMsg =
+      'Administrator password updated and hashed securely on the server!';
+    setPasswordSuccess(successMsg);
+    toastSuccess('Password Changed', successMsg);
   };
 
   return (
@@ -323,22 +324,6 @@ export const AdminSettingsPage: React.FC = () => {
           </p>
         </div>
       </div>
-
-      {savedBanner && (
-        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{savedBanner}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSavedBanner(null)}
-            className="text-xs font-bold underline cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* Interface Appearance (Light & Dark Mode) Card */}
       <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs space-y-5">
@@ -838,9 +823,12 @@ export const AdminSettingsPage: React.FC = () => {
               type="text"
               value={websiteUrl}
               onChange={(e) => setWebsiteUrl(e.target.value)}
-              placeholder="https://panimalar.ac.in"
+              placeholder="https://exams.panimalar.ac.in"
               className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
             />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Supports custom HTTPS institutional domains (e.g. https://exams.panimalar.ac.in) once pointed via DNS.
+            </p>
           </div>
 
           <div className="sm:col-span-2">

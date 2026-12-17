@@ -148,7 +148,7 @@ export const GlobalFooter: React.FC<GlobalFooterProps> = ({ className = '' }) =>
             </div>
           </div>
 
-          <div className="lg:col-span-6 space-y-3 ml-[126px]">
+          <div className="lg:col-span-6 space-y-3 lg:pl-12">
             <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Developed By
             </div>

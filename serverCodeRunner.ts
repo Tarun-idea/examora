@@ -14,7 +14,7 @@ const SANDBOX_WORKER_PATH = fileURLToPath(
 const MAX_CODE_BYTES = 64 * 1024; // 64 KB source code limit
 const MAX_STDIN_BYTES = 64 * 1024; // 64 KB stdin limit
 const MAX_OUTPUT_BYTES = 64 * 1024; // 64 KB stdout/stderr cap per run
-const COMPILE_TIMEOUT_MS = 8000; // 8s max compile time
+const COMPILE_TIMEOUT_MS = 12000; // 12s max compile time (handles concurrent javac/g++ cold starts)
 const RUN_TIMEOUT_MS = 2000; // 2s max execution time per test case
 const MAX_TEST_CASES = 25;
 

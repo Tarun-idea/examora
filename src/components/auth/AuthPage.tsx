@@ -534,10 +534,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         </div>
 
         <div className="flex-1 flex flex-col items-center justify-center">
-          <div className="w-full max-w-md -mb-[4px] mr-[3px] bg-white dark:bg-transparent border border-[#E4E1DA] dark:border-transparent rounded-3xl p-6 sm:p-8 dark:p-0 shadow-sm dark:shadow-none">
+          <div className="w-full max-w-md bg-white dark:bg-transparent border border-[#E4E1DA] dark:border-transparent rounded-3xl p-6 sm:p-8 dark:p-0 shadow-sm dark:shadow-none">
             {/* Centered Icon + Heading */}
             <div className="flex flex-col items-center text-center mb-7">
-              <div className="w-14 h-14 rounded-2xl bg-violet-50 dark:bg-[#181442] border border-violet-200 dark:border-purple-400/40 shadow-sm dark:shadow-[0_0_24px_rgba(124,58,237,0.35)] flex items-center justify-center text-violet-700 dark:text-purple-300 mt-[20px] mb-[10px]">
+              <div className="w-14 h-14 rounded-2xl bg-violet-50 dark:bg-[#181442] border border-violet-200 dark:border-purple-400/40 shadow-sm dark:shadow-[0_0_24px_rgba(124,58,237,0.35)] flex items-center justify-center text-violet-700 dark:text-purple-300 mb-3">
                 <GraduationCap className="w-7 h-7" />
               </div>
               <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
@@ -559,7 +559,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </div>
 
             {/* 3-Role Segmented Switcher */}
-            <div className="w-[430.222px] max-w-[calc(100%-10px)] ml-[10px] grid grid-cols-3 gap-1.5 p-1.5 bg-[#F3F1EC] dark:bg-[#0D102D] rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30">
+            <div className="w-full grid grid-cols-3 gap-1.5 p-1.5 bg-[#F3F1EC] dark:bg-[#0D102D] rounded-2xl border border-[#E4E1DA] dark:border-purple-500/30">
               <button
                 type="button"
                 onClick={() => handleRoleSwitch('admin')}
@@ -734,7 +734,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <div>
                       <label
                         htmlFor="auth-identifier"
-                        className="block ml-[10px] text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                       >
                         {role === 'admin'
                           ? 'Admin Username or Email'
@@ -743,7 +743,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           : 'Student ID or Email'}
                       </label>
                       <div className="relative">
-                        <Mail className="w-4 h-4 ml-[10px] pl-0 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Mail className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           id="auth-identifier"
                           type="text"
@@ -760,7 +760,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                               : 'Enter your registered Student ID'
                           }
                           autoComplete="username"
-                          className="w-[430.222px] max-w-[calc(100%-10px)] mt-0 ml-[10px] pl-10 pr-4 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
+                          className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
                         />
                       </div>
                     </div>
@@ -768,7 +768,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <div>
                       <label
                         htmlFor="auth-password"
-                        className="block ml-[10px] text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                       >
                         {role === 'admin'
                           ? 'Password'
@@ -777,7 +777,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           : 'Password (or Student ID)'}
                       </label>
                       <div className="relative">
-                        <Lock className="w-4 h-4 mt-0 ml-[10px] text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Lock className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           id="auth-password"
                           type={showPassword ? 'text' : 'password'}
@@ -794,7 +794,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                               : 'Enter your assigned Student password'
                           }
                           autoComplete="current-password"
-                          className="w-[430.222px] max-w-[calc(100%-10px)] ml-[10px] pl-10 pr-10 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
+                          className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-[#D6D3CB] dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-violet-600 dark:focus:border-sky-400 focus:outline-none transition-colors"
                         />
                         <button
                           type="button"
@@ -812,7 +812,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between text-xs pt-0.5">
-                      <label className="ml-[10px] inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium cursor-pointer">
+                      <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium cursor-pointer">
                         <input
                           type="checkbox"
                           checked={rememberMe}
@@ -825,7 +825,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         <button
                           type="button"
                           onClick={handleOpenForgot}
-                          className="ml-[10px] mr-[10px] font-semibold text-violet-700 dark:text-sky-400 hover:text-violet-600 dark:hover:text-sky-300 cursor-pointer"
+                          className="font-semibold text-violet-700 dark:text-sky-400 hover:text-violet-600 dark:hover:text-sky-300 cursor-pointer"
                         >
                           Forgot Password?
                         </button>
@@ -843,7 +843,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <button
                       type="submit"
                       disabled={isSubmitting}
-                      className="w-[430.222px] max-w-[calc(100%-10px)] ml-[10px] py-3.5 px-6 pl-[24px] rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20 dark:shadow-[0_0_24px_-3px_rgba(124,58,237,0.65)] transition-all cursor-pointer"
+                      className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] dark:from-[#8B5CF6] dark:to-[#6366F1] hover:from-[#6D28D9] hover:to-[#4338CA] dark:hover:from-[#9333EA] dark:hover:to-[#6366F1] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20 dark:shadow-[0_0_24px_-3px_rgba(124,58,237,0.65)] transition-all cursor-pointer"
                     >
                       <LogIn className="w-4 h-4" />
                       {isSubmitting ? 'Verifying & Signing In...' : 'Login'}
@@ -1057,9 +1057,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   </form>
                 )}
 
-                <div className="mt-[33px] h-[20px] flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-purple-400 shrink-0 [&>path:first-of-type]:-mt-[9px] [&>path:first-of-type]:ml-[7px] [&>path:first-of-type]:-mr-[5px] [&>path:first-of-type]:-mb-[8px] [&>path:first-of-type]:pl-[3px] [&>path:first-of-type]:w-auto" />
-                  <span className="ml-[1px] mt-0">Your data is safe and secure with ExamFlow</span>
+                <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-purple-400 shrink-0" />
+                  <span>Your data is safe and secure with ExamFlow</span>
                 </div>
           </div>
         </div>

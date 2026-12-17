@@ -1572,7 +1572,12 @@ const ActiveExamSession: React.FC<ActiveExamSessionProps> = ({
                 <button
                   type="button"
                   disabled={isSubmitting}
-                  onClick={() => void handleFinalSubmit()}
+                  onClick={() =>
+                    void handleFinalSubmit({
+                      terminatedByProctoring: true,
+                      terminationReason: `Automatically terminated after reaching ${lockdownViolationModal.count}/${MAX_ALLOWED_VIOLATIONS} proctoring violations (${lockdownViolationModal.type}).`,
+                    })
+                  }
                   className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
                 >
                   {isSubmitting

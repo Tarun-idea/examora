@@ -26,6 +26,7 @@ import { UserProfile, examStore, normalizeSection } from '../services/examStore.
 import { InstitutionalHeaderBrand } from './common/InstitutionalHeaderBrand.tsx';
 import { GlobalFooter } from './common/GlobalFooter.tsx';
 import { ThemeModeToggle } from './common/ThemeModeToggle.tsx';
+import { PWAInstallButton } from './common/PWAInstallButton.tsx';
 
 interface AppSidebarLayoutProps {
   currentUser: UserProfile;
@@ -65,6 +66,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
+  const [activeHitIndex, setActiveHitIndex] = useState<number>(0);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
   const [showProfileMenu, setShowProfileMenu] = useState<boolean>(false);
   const searchRef = useRef<HTMLDivElement>(null);
@@ -348,8 +350,12 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return;
     if (quickSearchHits.length > 0) {
-      quickSearchHits[0].action();
+      const targetHit =
+        quickSearchHits[Math.min(activeHitIndex, quickSearchHits.length - 1)] ||
+        quickSearchHits[0];
+      targetHit.action();
       setSearchOpen(false);
+      setSearchQuery('');
       return;
     }
     if (isStaff) {
@@ -504,7 +510,20 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                 onFocus={() => setSearchOpen(true)}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
+                  setActiveHitIndex(0);
                   setSearchOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (!searchOpen || quickSearchHits.length === 0) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setActiveHitIndex((prev) => (prev + 1) % quickSearchHits.length);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setActiveHitIndex(
+                      (prev) => (prev - 1 + quickSearchHits.length) % quickSearchHits.length
+                    );
+                  }
                 }}
                 placeholder={
                   isStaff
@@ -519,6 +538,7 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
                   aria-label="Clear search"
                   onClick={() => {
                     setSearchQuery('');
+                    setActiveHitIndex(0);
                     setSearchOpen(false);
                   }}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
@@ -532,16 +552,21 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
               <div className="absolute right-0 mt-2 w-[340px] bg-white dark:bg-[#0E1132] rounded-2xl shadow-2xl border border-[#E4E1DA] dark:border-purple-500/30 p-2 z-[100]">
                 {quickSearchHits.length > 0 ? (
                   <div className="max-h-72 overflow-y-auto divide-y divide-[#ECE9E2] dark:divide-purple-500/15">
-                    {quickSearchHits.map((hit) => (
+                    {quickSearchHits.map((hit, idx) => (
                       <button
                         key={hit.id}
                         type="button"
+                        onMouseEnter={() => setActiveHitIndex(idx)}
                         onClick={() => {
                           hit.action();
                           setSearchOpen(false);
                           setSearchQuery('');
                         }}
-                        className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-violet-50 dark:hover:bg-purple-500/15 transition-colors cursor-pointer"
+                        className={`w-full text-left px-3 py-2.5 rounded-xl transition-colors cursor-pointer ${
+                          idx === activeHitIndex
+                            ? 'bg-violet-50 dark:bg-purple-500/20'
+                            : 'hover:bg-violet-50 dark:hover:bg-purple-500/15'
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -571,6 +596,9 @@ export const AppSidebarLayout: React.FC<AppSidebarLayoutProps> = ({
             <Calendar className="w-3.5 h-3.5 text-violet-600 dark:text-purple-400 shrink-0" />
             <span>{formattedToday}</span>
           </div>
+
+          {/* Desktop/Mobile PWA Install Trigger */}
+          <PWAInstallButton compact className="rounded-full" />
 
           {/* Light / Dark Mode Toggle */}
           <ThemeModeToggle className="rounded-full" />

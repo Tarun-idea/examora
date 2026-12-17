@@ -10,11 +10,28 @@ import {
 } from '../utils/examLogic.ts';
 import { UiThemeId, resolveUiTheme } from '../utils/uiThemes.ts';
 import { loadFirebaseModule } from './firebaseLoader.ts';
+import {
+  DEFAULT_CERTIFICATE_TEMPLATE,
+  normalizeCertificateTemplate,
+  type CertificateTemplateConfig,
+} from '../utils/certificateTemplateDefaults.ts';
+
+export type { CertificateTemplateConfig };
 
 export const ALL_SECTIONS: string[] = Array.from({ length: 12 }, (_, i) =>
   String.fromCharCode(65 + i)
 );
 export const SECTION_OPTIONS = ALL_SECTIONS;
+
+export function isAttemptEligibleForCertificate(
+  attempt: Pick<ExamAttempt, 'examId' | 'passed' | 'status'>,
+  exams: Pick<Exam, 'id' | 'certificateEligibility'>[]
+): boolean {
+  if (attempt.status === 'in-progress') return false;
+  if (attempt.passed) return true;
+  const linkedExam = exams.find((e) => e.id === attempt.examId);
+  return linkedExam?.certificateEligibility === 'submitted';
+}
 
 export function normalizeSection(sec?: string): string {
   if (!sec) return 'A';
@@ -179,6 +196,7 @@ export interface Exam {
   assignedCohorts: string[];
   autoPublishAt?: string;
   webcamProctoring: boolean;
+  certificateEligibility?: 'passed' | 'submitted';
   createdById?: string;
   createdByName?: string;
   updatedAtMs?: number;
@@ -416,22 +434,6 @@ export interface ViolationEvent {
   details: string;
   timestamp: string;
   updatedAtMs?: number;
-}
-
-export interface CertificateTemplateConfig {
-  institutionName: string;
-  headerBadgeText: string;
-  certificateTitle: string;
-  presentationLine: string;
-  bodyTextTemplate: string;
-  signatoryLeftName: string;
-  signatoryLeftTitle: string;
-  signatoryCenterName?: string;
-  signatoryCenterTitle?: string;
-  signatoryRightName: string;
-  signatoryRightTitle: string;
-  sealText: string;
-  accentTheme: 'blue' | 'amber' | 'emerald' | 'indigo';
 }
 
 export interface CertificateRecord {
@@ -1059,25 +1061,39 @@ export function mergeSharedPlatformState(
     deletedSet
   );
 
-  // Ensure every passed attempt has an attached certificate
+  // Ensure every eligible finished attempt (passed OR exam set to All Submitted Participants) has an attached certificate
+  const examEligibilityMap = new Map(
+    exams.map((e) => [e.id, e.certificateEligibility || 'passed'])
+  );
   for (const att of attempts) {
+    const isParticipationEligible =
+      examEligibilityMap.get(att.examId) === 'submitted' &&
+      att.status !== 'in-progress';
+    const isEligible = Boolean(att.passed || isParticipationEligible);
     if (
-      att.passed &&
+      isEligible &&
+      !deletedSet.has(`cert-revoked:${att.id}`) &&
       !certificates.some((c) => c.attemptId === att.id)
     ) {
-      const grade =
-        att.percentage >= 90
-          ? 'A+ (Distinction)'
-          : att.percentage >= 80
-          ? 'A (First Class)'
-          : att.percentage >= 70
-          ? 'B+ (Merit)'
-          : 'B (Pass)';
+      const grade = !att.passed
+        ? 'Participant'
+        : att.percentage >= 90
+        ? 'A+ (Distinction)'
+        : att.percentage >= 80
+        ? 'A (First Class)'
+        : att.percentage >= 70
+        ? 'B+ (Merit)'
+        : 'B (Pass)';
+      const maxCertSeq = certificates.reduce((maxVal, c) => {
+        const m = String(c.certificateNumber || '').match(/-(\d+)$/);
+        const n = m ? Number(m[1]) : 0;
+        return Number.isFinite(n) && n > maxVal ? n : maxVal;
+      }, certificates.length);
       certificates.push({
         id: `cert-auto-${att.id}`,
         certificateNumber: `EF-2026-${(att.subjectName || 'EXM')
           .slice(0, 3)
-          .toUpperCase()}-${String(certificates.length + 1).padStart(3, '0')}`,
+          .toUpperCase()}-${String(maxCertSeq + 1).padStart(3, '0')}`,
         attemptId: att.id,
         examId: att.examId,
         examTitle: att.examTitle,
@@ -1091,8 +1107,9 @@ export function mergeSharedPlatformState(
         grade,
         issuedAt: (att.submittedAt || new Date().toISOString()).split('T')[0],
         publishedToStudent: true,
-        customRemarks:
-          'Awarded for passing the proctored examination with verified distinction.',
+        customRemarks: att.passed
+          ? 'Awarded for passing the proctored examination with verified distinction.'
+          : 'Awarded for active participation and completion of the examination.',
         updatedAtMs: att.updatedAtMs || Date.now(),
       });
     }
@@ -1134,18 +1151,13 @@ export function mergeSharedPlatformState(
 
   const currentTemplateTime = Number(current.templateUpdatedAt || 0);
   const incomingTemplateTime = Number(incoming.templateUpdatedAt || 0);
-  const certificateTemplate: CertificateTemplateConfig =
+  const rawMergedTemplate =
     incomingTemplateTime >= currentTemplateTime
-      ? {
-          ...seed.certificateTemplate,
-          ...(current.certificateTemplate || {}),
-          ...(incoming.certificateTemplate || {}),
-        }
-      : {
-          ...seed.certificateTemplate,
-          ...(incoming.certificateTemplate || {}),
-          ...(current.certificateTemplate || {}),
-        };
+      ? incoming.certificateTemplate || current.certificateTemplate
+      : current.certificateTemplate || incoming.certificateTemplate;
+  const certificateTemplate: CertificateTemplateConfig = normalizeCertificateTemplate(
+    rawMergedTemplate
+  );
 
   const faculty = mergeArrayById<FacultyMember>(
     current.faculty || [],
@@ -1222,22 +1234,7 @@ function createInitialSeedState(): ExamStoreState {
     violations,
     retakeRequests,
     certificates,
-    certificateTemplate: {
-      institutionName: 'Panimalar Engineering College',
-      headerBadgeText: 'OFFICIAL ACADEMIC CREDENTIAL',
-      certificateTitle: 'Certificate of Examination Excellence',
-      presentationLine: 'This is to officially certify that',
-      bodyTextTemplate:
-        'has successfully passed the proctored assessment with verified distinction and demonstrated mastery of the curriculum.',
-      signatoryLeftName: 'Mrs. C. Annapoorani',
-      signatoryLeftTitle: 'Faculty Mentor, Dept. of AI & DS',
-      signatoryCenterName: 'Dr. S. Prasanna Devi',
-      signatoryCenterTitle: 'Chief Examination Controller',
-      signatoryRightName: 'Head of Department',
-      signatoryRightTitle: 'Dept. of Artificial Intelligence & Data Science',
-      sealText: 'VERIFIED MERIT SEAL',
-      accentTheme: 'emerald',
-    },
+    certificateTemplate: { ...DEFAULT_CERTIFICATE_TEMPLATE },
     activities,
     staffAuditLogs,
     settings: {
@@ -3211,7 +3208,7 @@ class ExamStore {
       year: data.year.trim() || 'Year 3',
       section: normalizeSection(data.section || 'A'),
       status: 'Active',
-      password: data.password?.trim() || '123',
+      password: data.password?.trim() || cleanStudentId,
       createdAt: new Date().toISOString().split('T')[0],
       updatedAtMs: now,
     };
@@ -3896,6 +3893,18 @@ class ExamStore {
             }
           : v
       );
+    }
+
+    if (updates.certificateEligibility === 'submitted') {
+      for (const att of this.state.attempts) {
+        if (
+          att.examId === id &&
+          att.status !== 'in-progress' &&
+          !this.isCertificateRevoked(att.id)
+        ) {
+          this.ensureCertificateIssued(att, true);
+        }
+      }
     }
 
     this.notify();
@@ -4791,7 +4800,10 @@ class ExamStore {
       a.id === attemptId ? finalized : a
     );
 
-    if (finalized.passed) {
+    if (
+      isAttemptEligibleForCertificate(finalized, this.state.exams) &&
+      !this.isCertificateRevoked(finalized.id)
+    ) {
       this.ensureCertificateIssued(finalized, true);
     }
 
@@ -5069,7 +5081,11 @@ class ExamStore {
       return updatedAttempt;
     });
 
-    if (updatedAttempt && updatedAttempt.passed) {
+    if (
+      updatedAttempt &&
+      isAttemptEligibleForCertificate(updatedAttempt, this.state.exams) &&
+      !this.isCertificateRevoked(updatedAttempt.id)
+    ) {
       this.ensureCertificateIssued(updatedAttempt, true);
     }
     if (updatedAttempt) {
@@ -5100,7 +5116,11 @@ class ExamStore {
       return targetAttempt;
     });
 
-    if (targetAttempt && targetAttempt.passed) {
+    if (
+      targetAttempt &&
+      isAttemptEligibleForCertificate(targetAttempt, this.state.exams) &&
+      !this.isCertificateRevoked(targetAttempt.id)
+    ) {
       this.ensureCertificateIssued(targetAttempt, true);
     }
     if (targetAttempt) {
@@ -5147,7 +5167,10 @@ class ExamStore {
           evaluatedByName: a.evaluatedByName || this.state.currentUser.name || 'Administrator',
           updatedAtMs: now,
         };
-        if (updated.passed) {
+        if (
+          isAttemptEligibleForCertificate(updated, this.state.exams) &&
+          !this.isCertificateRevoked(updated.id)
+        ) {
           this.ensureCertificateIssued(updated, true);
         }
         return updated;
@@ -5156,19 +5179,24 @@ class ExamStore {
     });
   }
 
+  public isAttemptEligibleForCertificate(attempt: ExamAttempt): boolean {
+    return isAttemptEligibleForCertificate(attempt, this.state.exams);
+  }
+
   public ensureCertificateIssued(
     attempt: ExamAttempt,
     publishImmediately: boolean = true
   ): CertificateRecord {
     const now = this.nextTimestamp();
-    const grade =
-      attempt.percentage >= 90
-        ? 'A+ (Distinction)'
-        : attempt.percentage >= 80
-        ? 'A (First Class)'
-        : attempt.percentage >= 70
-        ? 'B+ (Merit)'
-        : 'B (Pass)';
+    const grade = !attempt.passed
+      ? 'Participant'
+      : attempt.percentage >= 90
+      ? 'A+ (Distinction)'
+      : attempt.percentage >= 80
+      ? 'A (First Class)'
+      : attempt.percentage >= 70
+      ? 'B+ (Merit)'
+      : 'B (Pass)';
 
     const studentRec = this.state.students.find(
       (s) =>
@@ -5177,8 +5205,22 @@ class ExamStore {
     );
     const resolvedSection = normalizeSection(studentRec?.section);
 
+    const defaultPassingRemark =
+      'Awarded for passing the proctored examination with verified distinction.';
+    const defaultParticipationRemark =
+      'Awarded for active participation and completion of the examination.';
+    const expectedDefaultRemark = attempt.passed
+      ? defaultPassingRemark
+      : defaultParticipationRemark;
+
     const existing = this.state.certificates.find((c) => c.attemptId === attempt.id);
     if (existing) {
+      const nextRemarks =
+        !existing.customRemarks ||
+        existing.customRemarks === defaultPassingRemark ||
+        existing.customRemarks === defaultParticipationRemark
+          ? expectedDefaultRemark
+          : existing.customRemarks;
       const synced: CertificateRecord = {
         ...existing,
         studentName: attempt.studentName,
@@ -5190,6 +5232,7 @@ class ExamStore {
         maxScore: attempt.maxScore,
         percentage: attempt.percentage,
         grade,
+        customRemarks: nextRemarks,
         publishedToStudent: publishImmediately ? true : existing.publishedToStudent,
         updatedAtMs: now,
       };
@@ -5199,10 +5242,16 @@ class ExamStore {
       return synced;
     }
 
+    const maxSeq = this.state.certificates.reduce((maxVal, c) => {
+      const m = String(c.certificateNumber || '').match(/-(\d+)$/);
+      const n = m ? Number(m[1]) : 0;
+      return Number.isFinite(n) && n > maxVal ? n : maxVal;
+    }, this.state.certificates.length);
+
     const cert: CertificateRecord = {
       id: `cert-${now}-${Math.random().toString(36).slice(2, 5)}`,
       certificateNumber: `EF-2026-${attempt.subjectName.slice(0, 3).toUpperCase()}-${String(
-        this.state.certificates.length + 1
+        maxSeq + 1
       ).padStart(3, '0')}`,
       attemptId: attempt.id,
       examId: attempt.examId,
@@ -5218,7 +5267,7 @@ class ExamStore {
       grade,
       issuedAt: new Date().toISOString().split('T')[0],
       publishedToStudent: publishImmediately,
-      customRemarks: 'Awarded for passing the proctored examination with verified distinction.',
+      customRemarks: expectedDefaultRemark,
       updatedAtMs: now,
     };
 
@@ -5227,10 +5276,11 @@ class ExamStore {
   }
 
   public updateCertificateTemplate(patch: Partial<CertificateTemplateConfig>) {
-    this.state.certificateTemplate = {
+    this.state.certificateTemplate = normalizeCertificateTemplate({
       ...this.state.certificateTemplate,
       ...patch,
-    };
+      templateRevision: 2,
+    });
     this.state.templateUpdatedAt = this.nextTimestamp();
     this.notify();
   }
@@ -5409,18 +5459,6 @@ class ExamStore {
     this.state.settingsUpdatedAt = nextTs;
     if (patch.institutionName) {
       this.state.certificateTemplate.institutionName = patch.institutionName;
-      this.state.templateUpdatedAt = nextTs;
-    }
-    if (patch.accentColor) {
-      const certThemeMap: Record<AccentColorTheme, CertificateTemplateConfig['accentTheme']> = {
-        blue: 'blue',
-        indigo: 'indigo',
-        emerald: 'emerald',
-        purple: 'indigo',
-        rose: 'amber',
-        amber: 'amber',
-      };
-      this.state.certificateTemplate.accentTheme = certThemeMap[patch.accentColor] || 'blue';
       this.state.templateUpdatedAt = nextTs;
     }
     this.notify('admin');

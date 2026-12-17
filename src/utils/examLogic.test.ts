@@ -2698,4 +2698,247 @@ Sample Output: 16
   assert.equal(parsed[1].programmingLanguage, 'java');
 });
 
+test('certificate QR payload, theme colors, and collision-free certificate serial numbering behave consistently', async () => {
+  const { getCertificateQrThemeColor, buildCertificateQrText } = await import(
+    '../services/qrGenerator.ts'
+  );
+  const { examStore } = await import('../services/examStore.ts');
+
+  // 1. Theme-matched QR colors cover all 4 certificate accent themes
+  assert.equal(getCertificateQrThemeColor('emerald'), '#064E3B');
+  assert.equal(getCertificateQrThemeColor('blue'), '#1E3A8A');
+  assert.equal(getCertificateQrThemeColor('amber'), '#92400E');
+  assert.equal(getCertificateQrThemeColor('indigo'), '#312E81');
+
+  // 2. QR payload includes serial, section, score, and verification status
+  const qrText = buildCertificateQrText({
+    certificateNumber: 'EF-2026-0042',
+    studentName: 'Asha',
+    studentRegId: '2025PECAI042',
+    section: 'Section B',
+    examTitle: 'Midterm Coding Exam',
+    subjectName: 'Java Programming',
+    scoreText: '48 / 50 (96%)',
+    grade: 'A+ (Distinction)',
+    issuedAt: '2026-11-15',
+    verifiedAt: '2026-11-15',
+    verificationStatus: 'VERIFIED & ACTIVE CREDENTIAL',
+  });
+  assert.ok(qrText.includes('EF-2026-0042'));
+  assert.ok(qrText.includes('Section: Section B'));
+  assert.ok(qrText.includes('48 / 50 (96%)'));
+  assert.ok(qrText.includes('VERIFIED & ACTIVE CREDENTIAL'));
+
+  // 3. Deleting an issued certificate never produces a duplicate serial number on next issuance
+  const firstCert = examStore.ensureCertificateIssued(
+    {
+      id: 'att-cert-test-1',
+      examId: 'exam-cert-test',
+      examTitle: 'Certificate Unit Test Exam',
+      subjectName: 'CS101',
+      studentId: 'stu-cert-test-1',
+      studentName: 'Test Student One',
+      studentRegId: '2025CERT',
+      studentEmail: 'cert@student.edu',
+      startedAt: '2026-11-15T10:00:00.000Z',
+      questionOrder: [],
+      markedForReview: [],
+      violationCount: 0,
+      totalScore: 95,
+      maxScore: 100,
+      percentage: 95,
+      mcqScore: 95,
+      descriptiveScore: 0,
+      codingScore: 0,
+      status: 'published',
+      passed: true,
+      answers: {},
+    },
+    true
+  );
+  const secondCert = examStore.ensureCertificateIssued(
+    {
+      id: 'att-cert-test-2',
+      examId: 'exam-cert-test',
+      examTitle: 'Certificate Unit Test Exam',
+      subjectName: 'CS101',
+      studentId: 'stu-cert-test-2',
+      studentName: 'Test Student Two',
+      studentRegId: '2025CERT02',
+      studentEmail: 'cert2@student.edu',
+      startedAt: '2026-11-15T10:00:00.000Z',
+      questionOrder: [],
+      markedForReview: [],
+      violationCount: 0,
+      totalScore: 85,
+      maxScore: 100,
+      percentage: 85,
+      mcqScore: 85,
+      descriptiveScore: 0,
+      codingScore: 0,
+      status: 'published',
+      passed: true,
+      answers: {},
+    },
+    true
+  );
+  assert.notEqual(firstCert.certificateNumber, secondCert.certificateNumber);
+
+  assert.equal(examStore.deleteCertificate(firstCert.id, firstCert.attemptId), true);
+  const thirdCert = examStore.ensureCertificateIssued(
+    {
+      id: 'att-cert-test-3',
+      examId: 'exam-cert-test',
+      examTitle: 'Certificate Unit Test Exam',
+      subjectName: 'CS101',
+      studentId: 'stu-cert-test-3',
+      studentName: 'Test Student Three',
+      studentRegId: '2025CERT03',
+      studentEmail: 'cert3@student.edu',
+      startedAt: '2026-11-15T10:00:00.000Z',
+      questionOrder: [],
+      markedForReview: [],
+      violationCount: 0,
+      totalScore: 72,
+      maxScore: 100,
+      percentage: 72,
+      mcqScore: 72,
+      descriptiveScore: 0,
+      codingScore: 0,
+      status: 'published',
+      passed: true,
+      answers: {},
+    },
+    true
+  );
+  assert.notEqual(thirdCert.certificateNumber, secondCert.certificateNumber);
+  assert.equal(thirdCert.grade, 'B+ (Merit)');
+
+  // Clean up test certificates from in-memory store
+  examStore.deleteCertificate(secondCert.id, secondCert.attemptId);
+  examStore.deleteCertificate(thirdCert.id, thirdCert.attemptId);
+});
+
+test('normalizeCertificateTemplate upgrades legacy templates to parchment PDF format with optional verification toggles disabled by default', async () => {
+  const {
+    DEFAULT_CERTIFICATE_TEMPLATE,
+    normalizeCertificateTemplate,
+    parseCertificateRichSegments,
+    resolveCertificateTemplateText,
+  } = await import('./certificateTemplateDefaults.ts');
+
+  const upgraded = normalizeCertificateTemplate({
+    institutionName: 'Old Institution',
+    certificateTitle: 'Old Merit Certificate',
+    accentTheme: 'emerald',
+    showQrCode: true,
+  });
+
+  assert.equal(upgraded.templateRevision, 2);
+  assert.equal(upgraded.accentTheme, 'parchment');
+  assert.equal(upgraded.institutionName, 'PANIMALAR ENGINEERING COLLEGE');
+  assert.equal(upgraded.certificateTitle, 'CERTIFICATE');
+  assert.equal(upgraded.certificateSubtitle, 'OF PARTICIPATION');
+  assert.equal(upgraded.showQrCode, false);
+  assert.equal(upgraded.showSerialId, false);
+  assert.equal(upgraded.showScoreAndGrade, false);
+  assert.equal(upgraded.showRemarks, false);
+
+  const customV2 = normalizeCertificateTemplate({
+    ...DEFAULT_CERTIFICATE_TEMPLATE,
+    templateRevision: 2,
+    institutionName: 'Custom College',
+    bodyTextTemplate: 'Completed *{{examTitle}}* on _{{date}}_.',
+    showQrCode: true,
+    showSerialId: true,
+  });
+
+  assert.equal(customV2.institutionName, 'Custom College');
+  assert.equal(customV2.showQrCode, true);
+  assert.equal(customV2.showSerialId, true);
+  assert.equal(customV2.showScoreAndGrade, false);
+
+  const resolved = resolveCertificateTemplateText(customV2.bodyTextTemplate, {
+    examTitle: 'AI Studio Workshop',
+    issuedAt: '2026-12-17',
+  });
+  assert.equal(resolved, 'Completed *AI Studio Workshop* on _2026-12-17_.');
+
+  const segments = parseCertificateRichSegments(resolved);
+  assert.deepEqual(segments, [
+    { text: 'Completed ', bold: false, italic: false },
+    { text: 'AI Studio Workshop', bold: true, italic: false },
+    { text: ' on ', bold: false, italic: false },
+    { text: '2026-12-17', bold: false, italic: true },
+    { text: '.', bold: false, italic: false },
+  ]);
+});
+
+test('isAttemptEligibleForCertificate and examStore issue Participant certificates for submitted-eligible exams even below passing marks', async () => {
+  const { examStore, isAttemptEligibleForCertificate } = await import(
+    '../services/examStore.ts'
+  );
+
+  const exams = [
+    { id: 'ex-passed-only', certificateEligibility: 'passed' as const },
+    { id: 'ex-participation', certificateEligibility: 'submitted' as const },
+  ];
+
+  assert.equal(
+    isAttemptEligibleForCertificate(
+      { examId: 'ex-passed-only', passed: false, status: 'submitted' },
+      exams
+    ),
+    false
+  );
+  assert.equal(
+    isAttemptEligibleForCertificate(
+      { examId: 'ex-participation', passed: false, status: 'in-progress' },
+      exams
+    ),
+    false
+  );
+  assert.equal(
+    isAttemptEligibleForCertificate(
+      { examId: 'ex-participation', passed: false, status: 'submitted' },
+      exams
+    ),
+    true
+  );
+
+  const participantCert = examStore.ensureCertificateIssued(
+    {
+      id: 'att-participation-test-1',
+      examId: 'ex-participation',
+      examTitle: 'AI Studio Unleashed 2026',
+      subjectName: 'AI & DS',
+      studentId: 'stu-part-1',
+      studentName: 'Participation Candidate',
+      studentRegId: '2026PART01',
+      studentEmail: 'part@student.edu',
+      startedAt: '2026-12-15T10:00:00.000Z',
+      submittedAt: '2026-12-15T11:00:00.000Z',
+      questionOrder: [],
+      markedForReview: [],
+      violationCount: 0,
+      totalScore: 20,
+      maxScore: 100,
+      percentage: 20,
+      mcqScore: 20,
+      descriptiveScore: 0,
+      codingScore: 0,
+      status: 'submitted',
+      passed: false,
+      answers: {},
+    },
+    true
+  );
+
+  assert.equal(participantCert.grade, 'Participant');
+  assert.equal(participantCert.publishedToStudent, true);
+  examStore.deleteCertificate(participantCert.id, participantCert.attemptId);
+});
+
+
+
 

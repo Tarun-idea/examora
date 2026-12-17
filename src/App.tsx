@@ -3,6 +3,9 @@ import { examStore } from './services/examStore.ts';
 import { useThemeMode } from './utils/uiThemes.ts';
 import { WelcomeLandingPage } from './components/welcome/WelcomeLandingPage.tsx';
 import { AuthPage } from './components/auth/AuthPage.tsx';
+import { ToastViewport } from './components/common/ToastViewport.tsx';
+import { OfflineIndicator } from './components/common/OfflineIndicator.tsx';
+import { WorkspaceSkeleton } from './components/common/WorkspaceSkeleton.tsx';
 
 // Code-split authenticated shell & portal pages so Welcome + Auth load instantaneously
 const AppSidebarLayout = lazy(() =>
@@ -132,14 +135,9 @@ class PageErrorBoundary extends React.Component<
   }
 }
 
-const PageLoader: React.FC = () => (
-  <div className="flex items-center justify-center min-h-[260px] w-full">
-    <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-white dark:bg-[#111827] border border-[#E4E1DA] dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 shadow-xs">
-      <span className="w-4 h-4 rounded-full border-2 border-violet-600 dark:border-purple-400 border-t-transparent animate-spin" />
-      <span>Loading workspace...</span>
-    </div>
-  </div>
-);
+const PageLoader: React.FC<{ fullScreen?: boolean }> = ({
+  fullScreen = false,
+}) => <WorkspaceSkeleton fullScreen={fullScreen} />;
 
 const ACTIVE_TAB_STORAGE_KEY = 'examflow_active_tab_v1';
 const ADMIN_ONLY_TABS = new Set([
@@ -284,91 +282,90 @@ export function App() {
   const isPrivatePortal = storeState.settings.privatePortalMode !== false;
   const hideWelcomePage = Boolean(storeState.settings.hideWelcomePage);
 
-  // =========================================================
-  // STAGE 1 & STAGE 2: UNAUTHENTICATED WORKFLOW
-  // =========================================================
-  if (!storeState.isAuthenticated) {
-    if (isRestoringSession) {
-      return (
-        <div className="min-h-screen bg-[#FAF9F7] dark:bg-[#07081B] text-slate-900 dark:text-slate-100 flex items-center justify-center">
-          <div className="flex items-center gap-3 px-5 py-3 rounded-2xl bg-white dark:bg-[#0E1132] border border-[#E4E1DA] dark:border-purple-500/30 text-xs font-bold text-slate-800 dark:text-slate-200 shadow-sm">
-            <span className="w-4 h-4 rounded-full border-2 border-violet-600 dark:border-purple-400 border-t-transparent animate-spin" />
-            <span>Restoring your ExamFlow session...</span>
-          </div>
-        </div>
-      );
-    }
-
-    if (!hideWelcomePage && showWelcomePage) {
-      return (
-        <PageErrorBoundary resetKey="welcome">
-          <WelcomeLandingPage
-            onNavigateToLogin={(role = 'admin') => {
-              setAuthInitialRole(role);
-              setShowWelcomePage(false);
-            }}
-          />
-        </PageErrorBoundary>
-      );
-    }
-
-    return (
-      <PageErrorBoundary resetKey={`auth-${authInitialRole}`}>
-        <AuthPage
-          initialRole={authInitialRole}
-          isPrivatePortal={isPrivatePortal}
-          canReturnToWelcome={!hideWelcomePage}
-          onBackToWelcome={() => setShowWelcomePage(true)}
-          onSuccess={(role) => {
-            const freshState = examStore.getState();
-            setStoreState({ ...freshState });
-            setCurrentTab(
-              role === 'admin' || role === 'faculty'
-                ? 'admin-dashboard'
-                : 'student-dashboard'
-            );
-          }}
-          isDarkMode={isDarkMode}
-          onToggleDarkMode={toggleMode}
-        />
-      </PageErrorBoundary>
-    );
-  }
-
-  // =========================================================
-  // PROCTORED EXAM ENVIRONMENT (FULL-SCREEN LOCK FOR STUDENT)
-  // =========================================================
   const activeSessionExam = activeExamSessionId
     ? storeState.exams.find((e) => e.id === activeExamSessionId)
     : undefined;
   const isSessionExamDraft =
     activeSessionExam &&
     String(activeSessionExam.status || '').trim().toLowerCase() === 'draft';
+  const isInActiveExamSession =
+    storeState.isAuthenticated &&
+    !isStaff &&
+    Boolean(activeExamSessionId) &&
+    !isSessionExamDraft;
 
-  if (!isStaff && activeExamSessionId && !isSessionExamDraft) {
-    return (
-      <PageErrorBoundary resetKey={`exam-${activeExamSessionId}`}>
-        <Suspense fallback={<PageLoader />}>
-          <ExamEnvironment
-            examId={activeExamSessionId}
-            studentId={currentUser.id}
-            onExit={() => setActiveExamSessionId(null)}
-            onViewResults={(attemptId) => {
-              setActiveExamSessionId(null);
-              setViewingResultAttemptId(attemptId);
+  const renderMainStage = () => {
+    // =========================================================
+    // STAGE 1 & STAGE 2: UNAUTHENTICATED WORKFLOW
+    // =========================================================
+    if (!storeState.isAuthenticated) {
+      if (isRestoringSession) {
+        return <WorkspaceSkeleton fullScreen />;
+      }
+
+      if (!hideWelcomePage && showWelcomePage) {
+        return (
+          <PageErrorBoundary resetKey="welcome">
+            <WelcomeLandingPage
+              onNavigateToLogin={(role = 'admin') => {
+                setAuthInitialRole(role);
+                setShowWelcomePage(false);
+              }}
+            />
+          </PageErrorBoundary>
+        );
+      }
+
+      return (
+        <PageErrorBoundary resetKey={`auth-${authInitialRole}`}>
+          <AuthPage
+            initialRole={authInitialRole}
+            isPrivatePortal={isPrivatePortal}
+            canReturnToWelcome={!hideWelcomePage}
+            onBackToWelcome={() => setShowWelcomePage(true)}
+            onSuccess={(role) => {
+              const freshState = examStore.getState();
+              setStoreState({ ...freshState });
+              setCurrentTab(
+                role === 'admin' || role === 'faculty'
+                  ? 'admin-dashboard'
+                  : 'student-dashboard'
+              );
             }}
+            isDarkMode={isDarkMode}
+            onToggleDarkMode={toggleMode}
           />
-        </Suspense>
-      </PageErrorBoundary>
-    );
-  }
+        </PageErrorBoundary>
+      );
+    }
 
-  // =========================================================
-  // STAGE 3: STRUCTURED SIDEBAR & DASHBOARD SHELL
-  // =========================================================
-  return (
-    <Suspense fallback={<PageLoader />}>
-      <AppSidebarLayout
+    // =========================================================
+    // PROCTORED EXAM ENVIRONMENT (FULL-SCREEN LOCK FOR STUDENT)
+    // =========================================================
+    if (isInActiveExamSession && activeExamSessionId) {
+      return (
+        <PageErrorBoundary resetKey={`exam-${activeExamSessionId}`}>
+          <Suspense fallback={<PageLoader fullScreen />}>
+            <ExamEnvironment
+              examId={activeExamSessionId}
+              studentId={currentUser.id}
+              onExit={() => setActiveExamSessionId(null)}
+              onViewResults={(attemptId) => {
+                setActiveExamSessionId(null);
+                setViewingResultAttemptId(attemptId);
+              }}
+            />
+          </Suspense>
+        </PageErrorBoundary>
+      );
+    }
+
+    // =========================================================
+    // STAGE 3: STRUCTURED SIDEBAR & DASHBOARD SHELL
+    // =========================================================
+    return (
+      <Suspense fallback={<PageLoader fullScreen />}>
+        <AppSidebarLayout
         currentUser={currentUser}
         currentTab={currentTab}
         onSelectTab={(tab) => {
@@ -488,6 +485,15 @@ export function App() {
         </PageErrorBoundary>
       </AppSidebarLayout>
     </Suspense>
+    );
+  };
+
+  return (
+    <>
+      {renderMainStage()}
+      <OfflineIndicator />
+      <ToastViewport suppressed={isInActiveExamSession} />
+    </>
   );
 }
 
