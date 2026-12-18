@@ -6,6 +6,7 @@ import {
   DEFAULT_RIGHT_BADGE_URL,
   parseCertificateRichSegments,
   resolveCertificateTemplateText,
+  resolveCertificateTypography,
 } from '../../utils/certificateTemplateDefaults.ts';
 
 export interface OfficialCertificateSheetPayload {
@@ -100,6 +101,10 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
   const theme =
     THEME_PALETTES[template.accentTheme || 'parchment'] ||
     THEME_PALETTES.parchment;
+  const typo = resolveCertificateTypography(template, {
+    headingColor: theme.headingColor,
+    bodyColor: theme.textMain,
+  });
 
   const textCtx = {
     studentName: payload.studentName,
@@ -225,8 +230,11 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
             <div className="flex-1 text-center leading-tight min-w-0">
               {institutionName && (
                 <h2
-                  className="cert-font-serif text-[13px] sm:text-[20px] font-bold tracking-[0.04em] uppercase"
-                  style={{ color: theme.headingColor }}
+                  className="text-[13px] sm:text-[20px] font-bold tracking-[0.04em] uppercase"
+                  style={{
+                    color: typo.headingColor,
+                    fontFamily: typo.fontTheme.headingFont,
+                  }}
                 >
                   {institutionName}
                 </h2>
@@ -234,7 +242,10 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
               {autonomousLine && (
                 <div
                   className="text-[7px] sm:text-[9.5px] font-bold tracking-[0.28em] uppercase mt-1"
-                  style={{ color: theme.goldColor }}
+                  style={{
+                    color: theme.goldColor,
+                    fontFamily: typo.fontTheme.bodyFont,
+                  }}
                 >
                   {autonomousLine}
                 </div>
@@ -242,15 +253,21 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
               {departmentLine && (
                 <div
                   className="text-[9px] sm:text-[12px] font-bold mt-1.5"
-                  style={{ color: theme.textMain }}
+                  style={{
+                    color: typo.bodyColor,
+                    fontFamily: typo.fontTheme.bodyFont,
+                  }}
                 >
                   {departmentLine}
                 </div>
               )}
               {associationLine && (
                 <div
-                  className="cert-font-serif italic text-[8.5px] sm:text-[11px] mt-0.5"
-                  style={{ color: theme.textMuted }}
+                  className="italic text-[8.5px] sm:text-[11px] mt-0.5"
+                  style={{
+                    color: theme.textMuted,
+                    fontFamily: typo.fontTheme.italicFont,
+                  }}
                 >
                   {associationLine}
                 </div>
@@ -296,8 +313,11 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
             <div>
               {certificateTitle && (
                 <div
-                  className="cert-font-serif text-2xl sm:text-[38px] font-bold tracking-[0.14em] leading-none uppercase"
-                  style={{ color: theme.headingColor }}
+                  className="text-2xl sm:text-[38px] font-bold tracking-[0.14em] leading-none uppercase"
+                  style={{
+                    color: typo.headingColor,
+                    fontFamily: typo.fontTheme.headingFont,
+                  }}
                 >
                   {certificateTitle}
                 </div>
@@ -305,7 +325,10 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
               {certificateSubtitle && (
                 <div
                   className="text-[8px] sm:text-[10.5px] font-bold tracking-[0.42em] uppercase mt-1.5"
-                  style={{ color: theme.goldColor }}
+                  style={{
+                    color: theme.goldColor,
+                    fontFamily: typo.fontTheme.bodyFont,
+                  }}
                 >
                   {certificateSubtitle}
                 </div>
@@ -315,7 +338,10 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
             {presentationLine && (
               <div
                 className="text-[9.5px] sm:text-[11.5px] pt-1"
-                style={{ color: theme.textMuted }}
+                style={{
+                  color: theme.textMuted,
+                  fontFamily: typo.fontTheme.bodyFont,
+                }}
               >
                 {presentationLine}
               </div>
@@ -323,8 +349,11 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
 
             <div className="px-4 sm:px-10">
               <div
-                className="cert-font-serif italic font-semibold text-lg sm:text-[26px] leading-snug pb-1.5"
-                style={{ color: theme.textMain }}
+                className="italic font-semibold text-lg sm:text-[26px] leading-snug pb-1.5"
+                style={{
+                  color: typo.bodyColor,
+                  fontFamily: typo.fontTheme.italicFont,
+                }}
               >
                 {payload.studentName}
               </div>
@@ -336,15 +365,23 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
 
             {bodySegments.length > 0 && (
               <p
-                className="mx-auto max-w-[84%] text-[9.5px] sm:text-[11.5px] leading-[1.6] pt-2"
-                style={{ color: theme.textMain }}
+                className="mx-auto max-w-[84%] text-center pt-2"
+                style={{
+                  color: typo.bodyColor,
+                  fontFamily: typo.fontTheme.bodyFont,
+                  fontSize: `${typo.bodySize.previewPx}px`,
+                  lineHeight: typo.bodySize.previewLineHeight,
+                }}
               >
                 {bodySegments.map((seg, idx) => (
                   <span
                     key={idx}
-                    className={seg.italic ? 'cert-font-serif italic' : ''}
+                    className={seg.italic ? 'italic' : ''}
                     style={{
                       fontWeight: seg.bold ? 700 : 400,
+                      fontFamily: seg.italic
+                        ? typo.fontTheme.italicFont
+                        : typo.fontTheme.bodyFont,
                     }}
                   >
                     {seg.text}
@@ -356,7 +393,7 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
             {showScoreAndGrade && (
               <div
                 className="text-[9.5px] sm:text-[11px] font-mono font-bold pt-1"
-                style={{ color: theme.headingColor }}
+                style={{ color: typo.headingColor }}
               >
                 Verified Score: {payload.scoreText} &nbsp;|&nbsp; Grade:{' '}
                 {payload.grade}
@@ -365,8 +402,11 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
 
             {showRemarks && (
               <div
-                className="cert-font-serif italic text-[9px] sm:text-[10.5px]"
-                style={{ color: theme.textMuted }}
+                className="italic text-[9px] sm:text-[10.5px]"
+                style={{
+                  color: theme.textMuted,
+                  fontFamily: typo.fontTheme.italicFont,
+                }}
               >
                 &ldquo;{resolvedRemarks}&rdquo;
               </div>
@@ -384,7 +424,10 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
                   >
                     <div
                       className="text-[8.5px] sm:text-[10.5px] font-bold leading-tight"
-                      style={{ color: theme.textMain }}
+                      style={{
+                        color: typo.bodyColor,
+                        fontFamily: typo.fontTheme.bodyFont,
+                      }}
                     >
                       {template.signatoryLeftName}
                     </div>
@@ -404,7 +447,10 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
                   >
                     <div
                       className="text-[8.5px] sm:text-[10.5px] font-bold leading-tight"
-                      style={{ color: theme.textMain }}
+                      style={{
+                        color: typo.bodyColor,
+                        fontFamily: typo.fontTheme.bodyFont,
+                      }}
                     >
                       {template.signatoryCenterName}
                     </div>
@@ -424,7 +470,10 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
                   >
                     <div
                       className="text-[8.5px] sm:text-[10.5px] font-bold leading-tight"
-                      style={{ color: theme.textMain }}
+                      style={{
+                        color: typo.bodyColor,
+                        fontFamily: typo.fontTheme.bodyFont,
+                      }}
                     >
                       {template.signatoryRightName}
                     </div>
@@ -478,7 +527,7 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
                 {showSerialId && (
                   <div
                     className="text-[7px] sm:text-[8.5px] font-mono font-bold text-right shrink-0"
-                    style={{ color: theme.headingColor }}
+                    style={{ color: typo.headingColor }}
                   >
                     Serial ID: {payload.certificateNumber} &nbsp;·&nbsp; Issued:{' '}
                     {payload.issuedAt}

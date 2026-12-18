@@ -2874,6 +2874,101 @@ test('normalizeCertificateTemplate upgrades legacy templates to parchment PDF fo
   ]);
 });
 
+test('certificate typography and dark ink controls normalize safely and guarantee dark print contrast', async () => {
+  const {
+    DEFAULT_CERTIFICATE_TEMPLATE,
+    CERTIFICATE_HEADING_INK_SWATCHES,
+    CERTIFICATE_BODY_INK_SWATCHES,
+    normalizeCertificateTemplate,
+    resolveCertificateTypography,
+  } = await import('./certificateTemplateDefaults.ts');
+
+  // Backward-compatible v2 template without new typography fields
+  const legacyV2 = normalizeCertificateTemplate({
+    ...DEFAULT_CERTIFICATE_TEMPLATE,
+    templateRevision: 2,
+    fontTheme: undefined,
+    bodyFontSize: undefined,
+    headingColor: undefined,
+    bodyColor: undefined,
+  });
+  assert.equal(legacyV2.templateRevision, 2);
+  assert.equal(legacyV2.fontTheme, 'classic');
+  assert.equal(legacyV2.bodyFontSize, 'md');
+  assert.equal(legacyV2.headingColor, 'theme');
+  assert.equal(legacyV2.bodyColor, 'theme');
+
+  // Rejects invalid/bright/non-allowlisted values cleanly
+  const sanitized = normalizeCertificateTemplate({
+    ...DEFAULT_CERTIFICATE_TEMPLATE,
+    templateRevision: 2,
+    fontTheme: 'comic-sans' as never,
+    bodyFontSize: 'huge' as never,
+    headingColor: '#FF00FF',
+    bodyColor: '#FFFFFF',
+  });
+  assert.equal(sanitized.fontTheme, 'classic');
+  assert.equal(sanitized.bodyFontSize, 'md');
+  assert.equal(sanitized.headingColor, 'theme');
+  assert.equal(sanitized.bodyColor, 'theme');
+
+  // Preserves valid selections (case-insensitive hex)
+  const custom = normalizeCertificateTemplate({
+    ...DEFAULT_CERTIFICATE_TEMPLATE,
+    templateRevision: 2,
+    fontTheme: 'modern',
+    bodyFontSize: 'lg',
+    headingColor: '#0f214a',
+    bodyColor: '#111827',
+  });
+  assert.equal(custom.fontTheme, 'modern');
+  assert.equal(custom.bodyFontSize, 'lg');
+  assert.equal(custom.headingColor, '#0F214A');
+  assert.equal(custom.bodyColor, '#111827');
+
+  const resolvedDefault = resolveCertificateTypography(legacyV2, {
+    headingColor: '#0D3B2E',
+    bodyColor: '#1E293B',
+  });
+  assert.equal(resolvedDefault.headingColor, '#0D3B2E');
+  assert.equal(resolvedDefault.bodyColor, '#1E293B');
+  assert.equal(resolvedDefault.bodySize.previewPx, 14);
+  assert.equal(resolvedDefault.bodySize.canvasPx, 22);
+
+  const resolvedCustom = resolveCertificateTypography(custom, {
+    headingColor: '#0D3B2E',
+    bodyColor: '#1E293B',
+  });
+  assert.equal(resolvedCustom.headingColor, '#0F214A');
+  assert.equal(resolvedCustom.bodyColor, '#111827');
+  assert.equal(resolvedCustom.bodySize.previewPx, 16);
+  assert.equal(resolvedCustom.bodySize.canvasPx, 25);
+
+  // Every custom heading & body ink swatch must be deep dark (>= 10:1 vs parchment #FBF9ED)
+  const relativeLuminance = (hex: string) => {
+    const clean = hex.replace('#', '');
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    const lin = (c: number) =>
+      c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  };
+  const parchmentLum = relativeLuminance('#FBF9ED');
+  for (const sw of [
+    ...CERTIFICATE_HEADING_INK_SWATCHES,
+    ...CERTIFICATE_BODY_INK_SWATCHES,
+  ]) {
+    if (!sw.swatchHex) continue;
+    const contrast =
+      (parchmentLum + 0.05) / (relativeLuminance(sw.swatchHex) + 0.05);
+    assert.ok(
+      contrast >= 10,
+      `Expected dark ink ${sw.label} (${sw.swatchHex}) to have >= 10:1 contrast vs parchment, got ${contrast.toFixed(2)}`
+    );
+  }
+});
+
 test('isAttemptEligibleForCertificate and examStore issue Participant certificates for submitted-eligible exams even below passing marks', async () => {
   const { examStore, isAttemptEligibleForCertificate } = await import(
     '../services/examStore.ts'

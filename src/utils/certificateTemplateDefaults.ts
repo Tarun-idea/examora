@@ -5,6 +5,197 @@ export type CertificateAccentTheme =
   | 'amber'
   | 'indigo';
 
+export type CertificateFontTheme =
+  | 'classic'
+  | 'modern'
+  | 'academic'
+  | 'archival';
+
+export type CertificateBodyFontSize = 'sm' | 'md' | 'lg';
+
+export interface CertificateFontThemeOption {
+  id: CertificateFontTheme;
+  label: string;
+  description: string;
+  headingFont: string;
+  bodyFont: string;
+  italicFont: string;
+}
+
+export interface CertificateBodySizeOption {
+  id: CertificateBodyFontSize;
+  label: string;
+  previewPx: number;
+  previewLineHeight: number;
+  canvasPx: number;
+  canvasLineHeight: number;
+  maxCanvasLines: number;
+}
+
+export interface CertificateInkSwatch {
+  value: string;
+  label: string;
+  swatchHex?: string;
+}
+
+export const CERTIFICATE_FONT_THEMES: readonly CertificateFontThemeOption[] = [
+  {
+    id: 'classic',
+    label: 'Classic Editorial',
+    description: 'Serif titles & clean sans body',
+    headingFont: '"Playfair Display", Georgia, serif',
+    bodyFont: '"Plus Jakarta Sans", Arial, sans-serif',
+    italicFont: '"Playfair Display", Georgia, serif',
+  },
+  {
+    id: 'modern',
+    label: 'Modern Clean',
+    description: 'Crisp sans-serif throughout',
+    headingFont: '"Plus Jakarta Sans", Arial, sans-serif',
+    bodyFont: '"Plus Jakarta Sans", Arial, sans-serif',
+    italicFont: '"Plus Jakarta Sans", Arial, sans-serif',
+  },
+  {
+    id: 'academic',
+    label: 'Traditional Academic',
+    description: 'Formal serif throughout',
+    headingFont: '"Playfair Display", Georgia, serif',
+    bodyFont: '"Playfair Display", Georgia, serif',
+    italicFont: '"Playfair Display", Georgia, serif',
+  },
+  {
+    id: 'archival',
+    label: 'Archival Serif',
+    description: 'Display serif & book serif body',
+    headingFont: '"Playfair Display", Georgia, serif',
+    bodyFont: 'Georgia, "Times New Roman", serif',
+    italicFont: 'Georgia, "Times New Roman", serif',
+  },
+] as const;
+
+export const CERTIFICATE_BODY_FONT_SIZES: readonly CertificateBodySizeOption[] = [
+  {
+    id: 'sm',
+    label: 'Compact',
+    previewPx: 12,
+    previewLineHeight: 1.55,
+    canvasPx: 19,
+    canvasLineHeight: 30,
+    maxCanvasLines: 6,
+  },
+  {
+    id: 'md',
+    label: 'Standard',
+    previewPx: 14,
+    previewLineHeight: 1.55,
+    canvasPx: 22,
+    canvasLineHeight: 34,
+    maxCanvasLines: 5,
+  },
+  {
+    id: 'lg',
+    label: 'Large',
+    previewPx: 16,
+    previewLineHeight: 1.45,
+    canvasPx: 25,
+    canvasLineHeight: 38,
+    maxCanvasLines: 5,
+  },
+] as const;
+
+export const CERTIFICATE_HEADING_INK_SWATCHES: readonly CertificateInkSwatch[] = [
+  { value: 'theme', label: 'Match Theme' },
+  { value: '#062B20', label: 'Forest Black', swatchHex: '#062B20' },
+  { value: '#0A0F1C', label: 'Obsidian', swatchHex: '#0A0F1C' },
+  { value: '#0F214A', label: 'Midnight Navy', swatchHex: '#0F214A' },
+  { value: '#4A0E17', label: 'Dark Burgundy', swatchHex: '#4A0E17' },
+  { value: '#1E1B4B', label: 'Midnight Indigo', swatchHex: '#1E1B4B' },
+  { value: '#3E1C07', label: 'Dark Espresso', swatchHex: '#3E1C07' },
+  { value: '#043227', label: 'Deep Pine', swatchHex: '#043227' },
+] as const;
+
+export const CERTIFICATE_BODY_INK_SWATCHES: readonly CertificateInkSwatch[] = [
+  { value: 'theme', label: 'Match Theme' },
+  { value: '#111827', label: 'Deep Charcoal', swatchHex: '#111827' },
+  { value: '#09090B', label: 'Ink Black', swatchHex: '#09090B' },
+  { value: '#1E293B', label: 'Dark Slate', swatchHex: '#1E293B' },
+  { value: '#0F172A', label: 'Midnight Navy', swatchHex: '#0F172A' },
+  { value: '#271710', label: 'Dark Espresso', swatchHex: '#271710' },
+  { value: '#0C231D', label: 'Deep Forest', swatchHex: '#0C231D' },
+] as const;
+
+const ALLOWED_FONT_THEMES = new Set<CertificateFontTheme>(
+  CERTIFICATE_FONT_THEMES.map((f) => f.id)
+);
+const ALLOWED_BODY_SIZES = new Set<CertificateBodyFontSize>(
+  CERTIFICATE_BODY_FONT_SIZES.map((s) => s.id)
+);
+const ALLOWED_HEADING_INKS = new Set<string>(
+  CERTIFICATE_HEADING_INK_SWATCHES.map((s) => s.value.toUpperCase())
+);
+const ALLOWED_BODY_INKS = new Set<string>(
+  CERTIFICATE_BODY_INK_SWATCHES.map((s) => s.value.toUpperCase())
+);
+
+export function sanitizeCertificateFontTheme(
+  raw?: string | null
+): CertificateFontTheme {
+  const clean = String(raw || '').trim().toLowerCase() as CertificateFontTheme;
+  return ALLOWED_FONT_THEMES.has(clean) ? clean : 'classic';
+}
+
+export function sanitizeCertificateBodyFontSize(
+  raw?: string | null
+): CertificateBodyFontSize {
+  const clean = String(raw || '')
+    .trim()
+    .toLowerCase() as CertificateBodyFontSize;
+  return ALLOWED_BODY_SIZES.has(clean) ? clean : 'md';
+}
+
+export function sanitizeCertificateHeadingColor(raw?: string | null): string {
+  const clean = String(raw || '').trim();
+  if (!clean || clean.toLowerCase() === 'theme') return 'theme';
+  const upper = clean.toUpperCase();
+  return ALLOWED_HEADING_INKS.has(upper) ? upper : 'theme';
+}
+
+export function sanitizeCertificateBodyColor(raw?: string | null): string {
+  const clean = String(raw || '').trim();
+  if (!clean || clean.toLowerCase() === 'theme') return 'theme';
+  const upper = clean.toUpperCase();
+  return ALLOWED_BODY_INKS.has(upper) ? upper : 'theme';
+}
+
+export interface ResolvedCertificateTypography {
+  fontTheme: CertificateFontThemeOption;
+  bodySize: CertificateBodySizeOption;
+  headingColor: string;
+  bodyColor: string;
+}
+
+export function resolveCertificateTypography(
+  template: Partial<CertificateTemplateConfig>,
+  themeDefaults: { headingColor: string; bodyColor: string }
+): ResolvedCertificateTypography {
+  const fontId = sanitizeCertificateFontTheme(template.fontTheme);
+  const sizeId = sanitizeCertificateBodyFontSize(template.bodyFontSize);
+  const headingInk = sanitizeCertificateHeadingColor(template.headingColor);
+  const bodyInk = sanitizeCertificateBodyColor(template.bodyColor);
+
+  return {
+    fontTheme:
+      CERTIFICATE_FONT_THEMES.find((f) => f.id === fontId) ||
+      CERTIFICATE_FONT_THEMES[0],
+    bodySize:
+      CERTIFICATE_BODY_FONT_SIZES.find((s) => s.id === sizeId) ||
+      CERTIFICATE_BODY_FONT_SIZES[1],
+    headingColor:
+      headingInk === 'theme' ? themeDefaults.headingColor : headingInk,
+    bodyColor: bodyInk === 'theme' ? themeDefaults.bodyColor : bodyInk,
+  };
+}
+
 export interface CertificateTemplateConfig {
   institutionName: string;
   autonomousLine?: string;
@@ -36,6 +227,10 @@ export interface CertificateTemplateConfig {
   showWatermark?: boolean;
   defaultRemarks?: string;
   accentTheme: CertificateAccentTheme;
+  fontTheme?: CertificateFontTheme;
+  bodyFontSize?: CertificateBodyFontSize;
+  headingColor?: string;
+  bodyColor?: string;
   templateRevision?: number;
 }
 
@@ -79,6 +274,10 @@ export const DEFAULT_CERTIFICATE_TEMPLATE: CertificateTemplateConfig = {
   defaultRemarks:
     'Awarded for active participation and completion of the examination.',
   accentTheme: 'parchment',
+  fontTheme: 'classic',
+  bodyFontSize: 'md',
+  headingColor: 'theme',
+  bodyColor: 'theme',
   templateRevision: CERTIFICATE_TEMPLATE_REVISION,
 };
 
@@ -114,6 +313,10 @@ export function normalizeCertificateTemplate(
         ? raw.defaultRemarks
         : DEFAULT_CERTIFICATE_TEMPLATE.defaultRemarks,
     accentTheme: raw.accentTheme || 'parchment',
+    fontTheme: sanitizeCertificateFontTheme(raw.fontTheme),
+    bodyFontSize: sanitizeCertificateBodyFontSize(raw.bodyFontSize),
+    headingColor: sanitizeCertificateHeadingColor(raw.headingColor),
+    bodyColor: sanitizeCertificateBodyColor(raw.bodyColor),
     templateRevision: CERTIFICATE_TEMPLATE_REVISION,
   };
 }

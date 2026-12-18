@@ -7,12 +7,14 @@ import {
   getCertificateQrThemeColor,
 } from '../services/qrGenerator.ts';
 import {
+  CERTIFICATE_BODY_FONT_SIZES,
   DEFAULT_LEFT_CREST_URL,
   DEFAULT_PARTNER_LOGOS_URL,
   DEFAULT_RIGHT_BADGE_URL,
   normalizeCertificateTemplate,
   parseCertificateRichSegments,
   resolveCertificateTemplateText,
+  resolveCertificateTypography,
   RichTextSegment,
 } from './certificateTemplateDefaults.ts';
 
@@ -272,20 +274,28 @@ interface RichToken {
   width: number;
 }
 
-function segmentFont(seg: { bold: boolean; italic: boolean }): string {
+function segmentFont(
+  seg: { bold: boolean; italic: boolean },
+  fontSizePx: number,
+  bodyFont: string,
+  italicFont: string
+): string {
   if (seg.italic) {
-    return 'italic 400 22px "Playfair Display", Georgia, serif';
+    return `italic 400 ${fontSizePx}px ${italicFont}`;
   }
   if (seg.bold) {
-    return '700 22px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    return `700 ${fontSizePx}px ${bodyFont}`;
   }
-  return '400 22px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+  return `400 ${fontSizePx}px ${bodyFont}`;
 }
 
 function wrapRichSegments(
   ctx: CanvasRenderingContext2D,
   segments: RichTextSegment[],
-  maxWidth: number
+  maxWidth: number,
+  fontSizePx: number,
+  bodyFont: string,
+  italicFont: string
 ): RichToken[][] {
   const pieces: Array<{ text: string; bold: boolean; italic: boolean }> = [];
   for (const seg of segments) {
@@ -303,7 +313,7 @@ function wrapRichSegments(
     const isSpace = /^\s+$/.test(piece.text);
     if (isSpace && currentLine.length === 0) continue;
 
-    const font = segmentFont(piece);
+    const font = segmentFont(piece, fontSizePx, bodyFont, italicFont);
     ctx.font = font;
     const width = ctx.measureText(piece.text).width;
 
@@ -352,6 +362,10 @@ function renderCertificateToCanvas(
   const theme =
     CANVAS_THEMES[template.accentTheme || 'parchment'] ||
     CANVAS_THEMES.parchment;
+  const typo = resolveCertificateTypography(template, {
+    headingColor: theme.heading,
+    bodyColor: theme.textMain,
+  });
 
   const canvas = document.createElement('canvas');
   canvas.width = 1600;
@@ -471,14 +485,14 @@ function renderCertificateToCanvas(
   // 6. Center Institutional Masthead
   ctx.textAlign = 'center';
   if (institutionName) {
-    ctx.fillStyle = theme.heading;
-    ctx.font = '700 39px "Playfair Display", Georgia, serif';
+    ctx.fillStyle = typo.headingColor;
+    ctx.font = `700 39px ${typo.fontTheme.headingFont}`;
     ctx.fillText(institutionName.toUpperCase(), canvas.width / 2, 108, 900);
   }
 
   if (autonomousLine) {
     ctx.fillStyle = theme.gold;
-    ctx.font = '700 15px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    ctx.font = `700 15px ${typo.fontTheme.bodyFont}`;
     drawTrackedCenteredText(
       ctx,
       autonomousLine.toUpperCase(),
@@ -490,14 +504,14 @@ function renderCertificateToCanvas(
   }
 
   if (departmentLine) {
-    ctx.fillStyle = theme.textMain;
-    ctx.font = '700 21px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    ctx.fillStyle = typo.bodyColor;
+    ctx.font = `700 21px ${typo.fontTheme.bodyFont}`;
     ctx.fillText(departmentLine, canvas.width / 2, 172, 900);
   }
 
   if (associationLine) {
     ctx.fillStyle = theme.textMuted;
-    ctx.font = 'italic 400 19px "Playfair Display", Georgia, serif';
+    ctx.font = `italic 400 19px ${typo.fontTheme.italicFont}`;
     ctx.fillText(associationLine, canvas.width / 2, 201, 860);
   }
 
@@ -522,8 +536,8 @@ function renderCertificateToCanvas(
 
   // 7. Certificate Main Heading & Sub-Heading
   if (certificateTitle) {
-    ctx.fillStyle = theme.heading;
-    ctx.font = '700 68px "Playfair Display", Georgia, serif';
+    ctx.fillStyle = typo.headingColor;
+    ctx.font = `700 68px ${typo.fontTheme.headingFont}`;
     drawTrackedCenteredText(
       ctx,
       certificateTitle.toUpperCase(),
@@ -536,7 +550,7 @@ function renderCertificateToCanvas(
 
   if (certificateSubtitle) {
     ctx.fillStyle = theme.gold;
-    ctx.font = '700 18px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    ctx.font = `700 18px ${typo.fontTheme.bodyFont}`;
     drawTrackedCenteredText(
       ctx,
       certificateSubtitle.toUpperCase(),
@@ -550,12 +564,12 @@ function renderCertificateToCanvas(
   // 8. Presentation Line & Prominent Italic Recipient Name
   if (presentationLine) {
     ctx.fillStyle = theme.textMuted;
-    ctx.font = '400 20px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    ctx.font = `400 20px ${typo.fontTheme.bodyFont}`;
     ctx.fillText(presentationLine, canvas.width / 2, 456, 1120);
   }
 
-  ctx.fillStyle = theme.textMain;
-  ctx.font = 'italic 600 48px "Playfair Display", Georgia, serif';
+  ctx.fillStyle = typo.bodyColor;
+  ctx.font = `italic 600 48px ${typo.fontTheme.italicFont}`;
   ctx.fillText(payload.studentName, canvas.width / 2, 522, 1160);
 
   // Gold Hairline Rule anchored cleanly beneath Participant Name
@@ -566,15 +580,56 @@ function renderCertificateToCanvas(
   ctx.lineTo(canvas.width / 2 + 410, 552);
   ctx.stroke();
 
-  // 9. Rich Citation Paragraph (*bold* & _italic_ segments)
+  // 9. Rich Citation Paragraph (*bold* & _italic_ segments) with Overflow Guard above signatories
   let nextY = 626;
+  const maxContentBottomY = template.showScoreAndGrade || template.showRemarks ? 810 : 856;
   if (resolvedBody) {
     const richSegments = parseCertificateRichSegments(resolvedBody);
-    const wrappedLines = wrapRichSegments(ctx, richSegments, 1160);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = theme.textMain;
+    const startSizeIdx = CERTIFICATE_BODY_FONT_SIZES.findIndex(
+      (s) => s.id === typo.bodySize.id
+    );
+    let activeSize = typo.bodySize;
+    let wrappedLines = wrapRichSegments(
+      ctx,
+      richSegments,
+      1160,
+      activeSize.canvasPx,
+      typo.fontTheme.bodyFont,
+      typo.fontTheme.italicFont
+    );
 
-    for (const lineTokens of wrappedLines.slice(0, 5)) {
+    // Gracefully step down size tier if a long citation would collide with score/remarks/signatories
+    for (let idx = Math.max(0, startSizeIdx) - 1; idx >= 0; idx--) {
+      const projectedBottom =
+        nextY + Math.max(0, wrappedLines.length - 1) * activeSize.canvasLineHeight;
+      if (
+        wrappedLines.length <= activeSize.maxCanvasLines &&
+        projectedBottom <= maxContentBottomY
+      ) {
+        break;
+      }
+      activeSize = CERTIFICATE_BODY_FONT_SIZES[idx];
+      wrappedLines = wrapRichSegments(
+        ctx,
+        richSegments,
+        1160,
+        activeSize.canvasPx,
+        typo.fontTheme.bodyFont,
+        typo.fontTheme.italicFont
+      );
+    }
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = typo.bodyColor;
+
+    const maxLinesFit = Math.max(
+      1,
+      Math.min(
+        activeSize.maxCanvasLines,
+        Math.floor((maxContentBottomY - nextY) / activeSize.canvasLineHeight) + 1
+      )
+    );
+    for (const lineTokens of wrappedLines.slice(0, maxLinesFit)) {
       const totalLineW = lineTokens.reduce((acc, tok) => acc + tok.width, 0);
       let cursorX = (canvas.width - totalLineW) / 2;
       for (const tok of lineTokens) {
@@ -582,22 +637,22 @@ function renderCertificateToCanvas(
         ctx.fillText(tok.text, cursorX, nextY);
         cursorX += tok.width;
       }
-      nextY += 35;
+      nextY += activeSize.canvasLineHeight;
     }
   }
 
   // 10. Optional Score & Remarks (Off by Default; spaced cleanly above signatories)
   ctx.textAlign = 'center';
   if (template.showScoreAndGrade) {
-    ctx.fillStyle = theme.heading;
+    ctx.fillStyle = typo.headingColor;
     ctx.font = '700 17px "JetBrains Mono", monospace';
     ctx.fillText(
       `Verified Score: ${payload.scoreText}   |   Grade: ${payload.grade}`,
       canvas.width / 2,
-      nextY + 12,
+      Math.min(nextY + 12, 845),
       1160
     );
-    nextY += 32;
+    nextY = Math.min(nextY + 32, 865);
   }
 
   const activeRemarks = (
@@ -607,8 +662,8 @@ function renderCertificateToCanvas(
   ).trim();
   if (template.showRemarks && activeRemarks) {
     ctx.fillStyle = theme.textMuted;
-    ctx.font = 'italic 17px "Playfair Display", Georgia, serif';
-    ctx.fillText(`"${activeRemarks}"`, canvas.width / 2, nextY + 8, 1160);
+    ctx.font = `italic 17px ${typo.fontTheme.italicFont}`;
+    ctx.fillText(`"${activeRemarks}"`, canvas.width / 2, Math.min(nextY + 8, 875), 1160);
   }
 
   // 11. Three Signatory Columns + Non-Overlapping Optional Right Verification QR
@@ -661,17 +716,17 @@ function renderCertificateToCanvas(
 
     ctx.textAlign = 'center';
     if (col.name) {
-      ctx.fillStyle = theme.textMain;
+      ctx.fillStyle = typo.bodyColor;
       ctx.font = hasQr
-        ? '700 19px "Plus Jakarta Sans", Inter, Arial, sans-serif'
-        : '700 20px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+        ? `700 19px ${typo.fontTheme.bodyFont}`
+        : `700 20px ${typo.fontTheme.bodyFont}`;
       ctx.fillText(col.name, col.x, sigY + 29, hasQr ? 310 : 340);
     }
     if (col.title) {
       ctx.fillStyle = theme.gold;
       ctx.font = hasQr
-        ? '700 13px "Plus Jakarta Sans", Inter, Arial, sans-serif'
-        : '700 13.5px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+        ? `700 13px ${typo.fontTheme.bodyFont}`
+        : `700 13.5px ${typo.fontTheme.bodyFont}`;
       ctx.fillText(col.title.toUpperCase(), col.x, sigY + 52, hasQr ? 310 : 340);
     }
   }
@@ -713,7 +768,7 @@ function renderCertificateToCanvas(
 
   if (template.showSerialId && payload.certificateNumber) {
     ctx.textAlign = 'right';
-    ctx.fillStyle = theme.heading;
+    ctx.fillStyle = typo.headingColor;
     ctx.font = '700 12.5px "JetBrains Mono", monospace';
     ctx.fillText(
       `Serial ID: ${payload.certificateNumber}  ·  Issued: ${payload.issuedAt}`,

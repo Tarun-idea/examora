@@ -14,6 +14,7 @@ import {
   FolderDown,
   QrCode,
   Trash2,
+  Check,
 } from 'lucide-react';
 import {
   examStore,
@@ -21,11 +22,21 @@ import {
   CertificateRecord,
 } from '../../services/examStore.ts';
 import {
+  CERTIFICATE_BODY_FONT_SIZES,
+  CERTIFICATE_BODY_INK_SWATCHES,
+  CERTIFICATE_FONT_THEMES,
+  CERTIFICATE_HEADING_INK_SWATCHES,
+  CertificateBodyFontSize,
+  CertificateFontTheme,
   DEFAULT_CERTIFICATE_TEMPLATE,
   DEFAULT_LEFT_CREST_URL,
   DEFAULT_PARTNER_LOGOS_URL,
   DEFAULT_RIGHT_BADGE_URL,
   normalizeCertificateTemplate,
+  sanitizeCertificateBodyColor,
+  sanitizeCertificateBodyFontSize,
+  sanitizeCertificateFontTheme,
+  sanitizeCertificateHeadingColor,
 } from '../../utils/certificateTemplateDefaults.ts';
 import { OfficialCertificateSheet } from '../common/OfficialCertificateSheet.tsx';
 import {
@@ -141,6 +152,18 @@ export const CertificateManagement: React.FC = () => {
   const [accentTheme, setAccentTheme] = useState<
     CertificateTemplateConfig['accentTheme']
   >(tpl.accentTheme || 'parchment');
+  const [fontTheme, setFontTheme] = useState<CertificateFontTheme>(
+    sanitizeCertificateFontTheme(tpl.fontTheme)
+  );
+  const [bodyFontSize, setBodyFontSize] = useState<CertificateBodyFontSize>(
+    sanitizeCertificateBodyFontSize(tpl.bodyFontSize)
+  );
+  const [headingColor, setHeadingColor] = useState<string>(
+    sanitizeCertificateHeadingColor(tpl.headingColor)
+  );
+  const [bodyColor, setBodyColor] = useState<string>(
+    sanitizeCertificateBodyColor(tpl.bodyColor)
+  );
   const [defaultRemarks, setDefaultRemarks] = useState<string>(
     tpl.defaultRemarks ||
       DEFAULT_CERTIFICATE_TEMPLATE.defaultRemarks ||
@@ -219,6 +242,10 @@ export const CertificateManagement: React.FC = () => {
       setDefaultRemarks(latestTpl.defaultRemarks);
     }
     setAccentTheme(latestTpl.accentTheme || 'parchment');
+    setFontTheme(sanitizeCertificateFontTheme(latestTpl.fontTheme));
+    setBodyFontSize(sanitizeCertificateBodyFontSize(latestTpl.bodyFontSize));
+    setHeadingColor(sanitizeCertificateHeadingColor(latestTpl.headingColor));
+    setBodyColor(sanitizeCertificateBodyColor(latestTpl.bodyColor));
   }, [state.templateUpdatedAt]);
 
   // Auto-ensure every eligible student attempt has an official CertificateRecord issued (unless revoked by admin)
@@ -269,6 +296,10 @@ export const CertificateManagement: React.FC = () => {
       showWatermark,
       defaultRemarks: defaultRemarks.trim(),
       accentTheme,
+      fontTheme,
+      bodyFontSize,
+      headingColor,
+      bodyColor,
       templateRevision: 2,
     }),
     [
@@ -302,6 +333,10 @@ export const CertificateManagement: React.FC = () => {
       showWatermark,
       defaultRemarks,
       accentTheme,
+      fontTheme,
+      bodyFontSize,
+      headingColor,
+      bodyColor,
       tpl.headerBadgeText,
       tpl.sealText,
     ]
@@ -632,6 +667,10 @@ export const CertificateManagement: React.FC = () => {
     setShowRemarks(false);
     setShowWatermark(false);
     setAccentTheme('parchment');
+    setFontTheme('classic');
+    setBodyFontSize('md');
+    setHeadingColor('theme');
+    setBodyColor('theme');
     setDefaultRemarks(
       def.defaultRemarks ||
         'Awarded for active participation and completion of the examination.'
@@ -643,6 +682,189 @@ export const CertificateManagement: React.FC = () => {
     toastSuccess(
       'Defaults Restored',
       'Certificate template restored to the official design.'
+    );
+  };
+
+  const renderTypographyControls = (isModal = false) => {
+    const labelTone = isModal
+      ? 'text-slate-700 dark:text-slate-200'
+      : 'text-slate-700';
+    const subTone = isModal
+      ? 'text-slate-500 dark:text-slate-400'
+      : 'text-slate-500';
+    const sectionTone = isModal
+      ? 'text-slate-600 dark:text-slate-300'
+      : 'text-slate-500';
+    const inactiveCard = isModal
+      ? 'bg-slate-50 dark:bg-[#141946] text-slate-800 dark:text-slate-200 border-slate-200 dark:border-purple-500/35 hover:bg-slate-100 dark:hover:bg-[#1B2158]'
+      : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100';
+    const activeCard = isModal
+      ? 'bg-[#0D3B2E] dark:bg-violet-600 text-white border-[#0D3B2E] dark:border-violet-400 shadow-xs'
+      : 'bg-[#0D3B2E] text-white border-[#0D3B2E] shadow-xs';
+    const swatchBaseInactive = isModal
+      ? 'bg-white dark:bg-[#141946] text-slate-800 dark:text-slate-200 border-slate-200 dark:border-purple-500/30 hover:border-slate-400'
+      : 'bg-white text-slate-800 border-slate-200 hover:border-slate-400';
+    const swatchBaseActive = isModal
+      ? 'bg-slate-900 dark:bg-violet-600/30 text-white border-slate-900 dark:border-violet-400 ring-1 ring-slate-900 dark:ring-violet-400'
+      : 'bg-slate-900 text-white border-slate-900 ring-1 ring-slate-900';
+
+    return (
+      <div
+        className={`space-y-3.5 pt-3 border-t ${
+          isModal ? 'border-slate-200 dark:border-purple-500/25' : 'border-slate-100'
+        }`}
+      >
+        <div className={`text-[11px] font-extrabold uppercase tracking-wider ${sectionTone}`}>
+          {isModal
+            ? 'Typography & Dark Ink Colors'
+            : '6. Typography & Dark Ink Colors'}
+        </div>
+
+        {/* Font Theme Presets */}
+        <div>
+          <label className={`block text-xs font-bold mb-1.5 ${labelTone}`}>
+            Font Theme
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {CERTIFICATE_FONT_THEMES.map((ft) => {
+              const isSelected = fontTheme === ft.id;
+              return (
+                <button
+                  key={ft.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    setFontTheme(ft.id);
+                    persistTemplatePatchImmediately({ fontTheme: ft.id });
+                  }}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-left transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600 ${
+                    isSelected ? activeCard : inactiveCard
+                  }`}
+                >
+                  <div
+                    className="text-xs font-bold leading-tight truncate"
+                    style={{ fontFamily: ft.headingFont }}
+                  >
+                    {ft.label}
+                  </div>
+                  <div
+                    className={`text-[10.5px] mt-0.5 leading-tight truncate ${
+                      isSelected ? 'text-white/85' : subTone
+                    }`}
+                  >
+                    {ft.description}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bounded Citation Body Font Size */}
+        <div>
+          <label className={`block text-xs font-bold mb-1.5 ${labelTone}`}>
+            Citation Body Font Size
+          </label>
+          <div className="grid grid-cols-3 gap-2">
+            {CERTIFICATE_BODY_FONT_SIZES.map((sz) => {
+              const isSelected = bodyFontSize === sz.id;
+              return (
+                <button
+                  key={sz.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    setBodyFontSize(sz.id);
+                    persistTemplatePatchImmediately({ bodyFontSize: sz.id });
+                  }}
+                  className={`min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600 ${
+                    isSelected ? activeCard : inactiveCard
+                  }`}
+                >
+                  {sz.label} · {sz.previewPx}px
+                </button>
+              );
+            })}
+          </div>
+          <p className={`text-[10.5px] mt-1 leading-snug ${subTone}`}>
+            Matches PNG &amp; Landscape A4 PDF output and automatically guards spacing above the signatories.
+          </p>
+        </div>
+
+        {/* Dark Heading & Title Ink */}
+        <div>
+          <label className={`block text-xs font-bold mb-1.5 ${labelTone}`}>
+            Heading &amp; Title Ink (Dark Print Colors)
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            {CERTIFICATE_HEADING_INK_SWATCHES.map((ink) => {
+              const isSelected =
+                headingColor.toUpperCase() === ink.value.toUpperCase();
+              return (
+                <button
+                  key={`head-${ink.value}`}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    setHeadingColor(ink.value);
+                    persistTemplatePatchImmediately({ headingColor: ink.value });
+                  }}
+                  className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600 ${
+                    isSelected ? swatchBaseActive : swatchBaseInactive
+                  }`}
+                >
+                  {ink.swatchHex ? (
+                    <span
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 rounded-full border border-white/40 shrink-0"
+                      style={{ backgroundColor: ink.swatchHex }}
+                    />
+                  ) : null}
+                  <span>{ink.label}</span>
+                  {isSelected && <Check className="w-3 h-3 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Dark Citation Body Ink */}
+        <div>
+          <label className={`block text-xs font-bold mb-1.5 ${labelTone}`}>
+            Citation Body Ink (Dark Print Colors)
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            {CERTIFICATE_BODY_INK_SWATCHES.map((ink) => {
+              const isSelected =
+                bodyColor.toUpperCase() === ink.value.toUpperCase();
+              return (
+                <button
+                  key={`body-${ink.value}`}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    setBodyColor(ink.value);
+                    persistTemplatePatchImmediately({ bodyColor: ink.value });
+                  }}
+                  className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600 ${
+                    isSelected ? swatchBaseActive : swatchBaseInactive
+                  }`}
+                >
+                  {ink.swatchHex ? (
+                    <span
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 rounded-full border border-white/40 shrink-0"
+                      style={{ backgroundColor: ink.swatchHex }}
+                    />
+                  ) : null}
+                  <span>{ink.label}</span>
+                  {isSelected && <Check className="w-3 h-3 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
     );
   };
 
@@ -1216,6 +1438,8 @@ export const CertificateManagement: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {renderTypographyControls(false)}
           </div>
 
           <div className="pt-3 border-t border-slate-100">
@@ -2141,6 +2365,8 @@ export const CertificateManagement: React.FC = () => {
                   />
                 )}
               </div>
+
+              {renderTypographyControls(true)}
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-purple-500/25">
                 <button
