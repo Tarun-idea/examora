@@ -180,7 +180,7 @@ export function executeJavascriptCode(
 
     // Check for obvious dangerous globals or sandbox escape primitives
     if (
-      /\b(?:window|document|globalThis|self|top|parent|fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB|cookie|location|navigator|Function|eval|constructor|__proto__|prototype|process|require|import|child_process|fs)\b/.test(
+      /\b(?:window|document|globalThis|self|top|parent|fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB|cookie|location|navigator|Function|eval|constructor|__proto__|prototype|process|require|import|child_process|fs|Reflect|Proxy|WeakRef)\b|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\[\s*['"`](?:constructor|__proto__|prototype)['"`]\s*\]/.test(
         code
       )
     ) {

@@ -4,7 +4,7 @@ import { GraduationCap, Mail, MapPin, ShieldCheck, FileText, X } from 'lucide-re
 export const TEAM_MEMBERS = [
   {
     id: 'tm1',
-    name: 'Mrs.C.Annapoorani',
+    name: 'Mrs.C.ANNAPOORANI',
     email: 'cvpoorani@gmail.com',
   },
   {
@@ -14,7 +14,7 @@ export const TEAM_MEMBERS = [
   },
   {
     id: 'tm3',
-    name: 'Mr.Tarunkumar v',
+    name: 'Mr.TARUNKUMAR V',
     email: 'taruntk2008@gmail.com',
   },
   {
@@ -24,8 +24,13 @@ export const TEAM_MEMBERS = [
   },
   {
     id: 'tm5',
-    name: 'Mr.Tamilselvan D',
+    name: 'Mr.TAMILSELVAN D',
     email: 'tamil3634786@gmail.com',
+  },
+  {
+    id: 'tm6',
+    name: 'Mr. RAGAVENDRAN H',
+    email: 'ragavendranragul600@gmail.com',
   },
 ];
 

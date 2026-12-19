@@ -493,17 +493,17 @@ export const OfficialCertificateSheet: React.FC<OfficialCertificateSheetProps> =
                     type="button"
                     onClick={onInspectQr}
                     title="Inspect encoded QR verification payload"
-                    className="p-1 rounded-lg bg-white border cursor-pointer"
+                    className="p-1 sm:p-1.5 rounded-lg bg-white border cursor-pointer shadow-xs"
                     style={{ borderColor: theme.badgeBorder }}
                   >
                     <img
                       src={qrDataUrl}
                       alt={`Verification QR for ${payload.studentName}`}
-                      className="w-10 h-10 sm:w-12 sm:h-12 object-contain"
+                      className="w-16 h-16 sm:w-[88px] sm:h-[88px] object-contain [image-rendering:pixelated]"
                     />
                   </button>
                   <span
-                    className="text-[6px] sm:text-[6.5px] font-bold uppercase tracking-wider mt-0.5"
+                    className="text-[6.5px] sm:text-[7.5px] font-bold uppercase tracking-wider mt-1"
                     style={{ color: theme.textMuted }}
                   >
                     Verify QR

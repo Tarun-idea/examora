@@ -329,7 +329,7 @@ function executeSandboxedCode(
   if (language === 'javascript') {
     const cleanJs = code;
     const forbiddenClientJsPattern =
-      /\b(?:window|document|globalThis|self|top|parent|frames|fetch|XMLHttpRequest|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|caches|cookie|location|navigator|history|alert|confirm|prompt|Function|eval|constructor|__proto__|prototype|process|require|import|child_process|fs|Buffer|setTimeout|setInterval)\b/;
+      /\b(?:window|document|globalThis|self|top|parent|frames|fetch|XMLHttpRequest|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|caches|cookie|location|navigator|history|alert|confirm|prompt|Function|eval|constructor|__proto__|prototype|process|require|import|child_process|fs|Buffer|setTimeout|setInterval|Reflect|Proxy|WeakRef)\b|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\[\s*['"`](?:constructor|__proto__|prototype)['"`]\s*\]/;
     if (forbiddenClientJsPattern.test(cleanJs)) {
       throw new Error(
         'Sandbox Security Restriction: Browser/system globals are not allowed in exam code.'

@@ -209,7 +209,7 @@ export class ServerAdminAuthService {
   private saveRevokedToDisk() {
     try {
       this.ensureParentDir();
-      const recent = Array.from(this.revokedSessionIds).slice(-200);
+      const recent = Array.from(this.revokedSessionIds).slice(-5000);
       fs.writeFileSync(
         this.revokedFilePath,
         JSON.stringify(recent, null, 2),
@@ -420,7 +420,6 @@ export class ServerAdminAuthService {
     if (this.stored) {
       if (this.stored.recoveryEmail !== normalized) {
         this.stored.recoveryEmail = normalized;
-        this.stored.updatedAt = Date.now();
         this.saveToDisk();
       }
     }

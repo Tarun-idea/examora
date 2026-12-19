@@ -32,6 +32,7 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
   const state = examStore.getState();
   const attempt = state.attempts.find((a) => a.id === attemptId);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
   const isCertEligible = Boolean(
@@ -104,26 +105,26 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
   const cardAccent =
     tpl.accentTheme === 'blue'
       ? {
-          cardBorder: 'border-blue-300',
+          cardBorder: 'border-blue-300 dark:border-blue-500/40',
           iconBg: 'bg-blue-600',
-          labelText: 'text-blue-700',
+          labelText: 'text-blue-700 dark:text-blue-300',
         }
       : tpl.accentTheme === 'amber'
       ? {
-          cardBorder: 'border-amber-300',
+          cardBorder: 'border-amber-300 dark:border-amber-500/40',
           iconBg: 'bg-amber-600',
-          labelText: 'text-amber-700',
+          labelText: 'text-amber-700 dark:text-amber-300',
         }
       : tpl.accentTheme === 'indigo'
       ? {
-          cardBorder: 'border-indigo-300',
+          cardBorder: 'border-indigo-300 dark:border-indigo-500/40',
           iconBg: 'bg-indigo-600',
-          labelText: 'text-indigo-700',
+          labelText: 'text-indigo-700 dark:text-indigo-300',
         }
       : {
-          cardBorder: 'border-[#B59449]/60',
+          cardBorder: 'border-[#B59449]/60 dark:border-[#B59449]/45',
           iconBg: 'bg-[#0D3B2E]',
-          labelText: 'text-[#0D3B2E]',
+          labelText: 'text-[#0D3B2E] dark:text-emerald-300',
         };
 
   const certQrKey = certificate
@@ -165,13 +166,15 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
           grade: certificate.grade,
           issuedAt: certificate.issuedAt,
           verifiedAt: certificate.verifiedAt || certificate.issuedAt,
-          verificationStatus: `VERIFIED & ACTIVE CREDENTIAL (Issued: ${certificate.issuedAt})`,
+          verificationStatus: 'VERIFIED & ACTIVE CREDENTIAL',
           institutionName: tpl.institutionName,
         },
-        220,
+        360,
         certQrColor
       ).then((url) => {
         if (active) setQrDataUrl(url);
+      }).catch(() => {
+        if (active) setQrDataUrl('');
       });
     }
     return () => {
@@ -181,12 +184,12 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
 
   if (!attempt) {
     return (
-      <div className="max-w-4xl mx-auto bg-white rounded-3xl p-8 border border-slate-200 text-center space-y-4">
-        <p className="text-sm text-slate-600">Attempt record not found.</p>
+      <div className="max-w-4xl mx-auto bg-white dark:bg-[#0E1132] rounded-3xl p-8 border border-slate-200 dark:border-white/10 text-center space-y-4">
+        <p className="text-sm text-slate-600 dark:text-slate-300">Attempt record not found.</p>
         <button
           type="button"
           onClick={onBack}
-          className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer"
+          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
         >
           Back to Dashboard
         </button>
@@ -195,7 +198,10 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
   }
 
   const handleDownloadCertificate = async (format: 'png' | 'pdf' = 'png') => {
-    if (certificate) {
+    if (!certificate) return;
+    setDownloadError(null);
+    setDownloadNotice(null);
+    try {
       await downloadCertificateRecord(
         tpl,
         certificate,
@@ -208,6 +214,10 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
           ? `Certificate ${certificate.certificateNumber} downloaded as landscape A4 PDF!`
           : `Certificate ${certificate.certificateNumber} downloaded as high-resolution PNG!`
       );
+    } catch {
+      setDownloadError(
+        `Could not export certificate ${certificate.certificateNumber} as ${format.toUpperCase()}. Please try again.`
+      );
     }
   };
 
@@ -217,7 +227,7 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-[#131742] border border-slate-200 dark:border-white/15 text-xs font-bold text-slate-700 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-[#1C215C] cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           Back to Student Dashboard
@@ -246,9 +256,9 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
       </div>
 
       {downloadNotice && (
-        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between">
+        <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{downloadNotice}</span>
           </div>
           <button
@@ -261,17 +271,33 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
         </div>
       )}
 
-      {/* Summary Score Card */}
-      <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-        <div className="space-y-2">
+      {downloadError && (
+        <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-500/40 text-rose-800 dark:text-rose-200 text-xs font-semibold flex items-center justify-between">
           <div className="flex items-center gap-2">
+            <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>{downloadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDownloadError(null)}
+            className="text-xs font-bold underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Summary Score Card */}
+      <div className="bg-white dark:bg-[#0E1132] rounded-3xl border border-slate-200/80 dark:border-white/10 p-6 sm:p-8 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span
               className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold ${
                 attempt.passed
-                  ? 'bg-emerald-50 text-emerald-700'
+                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                   : isCertEligible
-                  ? 'bg-amber-50 text-amber-800'
-                  : 'bg-red-50 text-red-700'
+                  ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                  : 'bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300'
               }`}
             >
               {attempt.passed ? (
@@ -288,15 +314,15 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
                 </>
               )}
             </span>
-            <span className="text-xs font-mono text-slate-400">
+            <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
               Attempt ID: {attempt.id}
             </span>
           </div>
 
-          <h1 className="text-2xl font-extrabold text-slate-900">
+          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
             {attempt.examTitle}
           </h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-500 dark:text-slate-300">
             Candidate: {attempt.studentName} ({attempt.studentRegId}) ·{' '}
             {studentSection} · Published:{' '}
             {attempt.publishedAt
@@ -307,12 +333,12 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
 
         <div className="flex items-center gap-6">
           <div className="text-right">
-            <div className="text-xs text-slate-400 font-medium">
+            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">
               Final Score
             </div>
-            <div className="text-3xl font-extrabold text-slate-900 font-mono tabular-nums">
+            <div className="text-3xl font-extrabold text-slate-900 dark:text-white font-mono tabular-nums">
               {attempt.totalScore}{' '}
-              <span className="text-lg text-slate-400">
+              <span className="text-lg text-slate-400 dark:text-slate-400">
                 / {attempt.maxScore}
               </span>
             </div>
@@ -327,21 +353,21 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
 
       {/* Section Score Breakdown */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5">
-          <div className="text-xs text-slate-500">MCQ Auto-Evaluated</div>
-          <div className="text-xl font-extrabold text-blue-600 font-mono mt-1">
+        <div className="bg-white dark:bg-[#0E1132] rounded-2xl border border-slate-200/80 dark:border-white/10 p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">MCQ Auto-Evaluated</div>
+          <div className="text-xl font-extrabold text-blue-600 dark:text-blue-400 font-mono mt-1">
             {attempt.mcqScore} pts
           </div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5">
-          <div className="text-xs text-slate-500">Descriptive Assessment</div>
-          <div className="text-xl font-extrabold text-amber-600 font-mono mt-1">
+        <div className="bg-white dark:bg-[#0E1132] rounded-2xl border border-slate-200/80 dark:border-white/10 p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">Descriptive Assessment</div>
+          <div className="text-xl font-extrabold text-amber-600 dark:text-amber-400 font-mono mt-1">
             {attempt.descriptiveScore} pts
           </div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5">
-          <div className="text-xs text-slate-500">Programming Test Cases</div>
-          <div className="text-xl font-extrabold text-emerald-600 font-mono mt-1">
+        <div className="bg-white dark:bg-[#0E1132] rounded-2xl border border-slate-200/80 dark:border-white/10 p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">Programming Test Cases</div>
+          <div className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono mt-1">
             {attempt.codingScore} pts
           </div>
         </div>
@@ -349,11 +375,11 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
 
       {/* Evaluator Overall Remarks (if provided) */}
       {attempt.overallFeedback && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-1.5">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+        <div className="bg-white dark:bg-[#0E1132] rounded-2xl border border-slate-200/80 dark:border-white/10 p-5 space-y-1.5">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Official Evaluator Remarks
           </div>
-          <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+          <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
             {attempt.overallFeedback}
           </p>
         </div>
@@ -361,8 +387,8 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
 
       {/* Automatically Attached Full Certificate for Eligible Candidate */}
       {isCertEligible && certificate && (
-        <div className={`bg-white rounded-3xl border-2 ${cardAccent.cardBorder} p-6 sm:p-8 shadow-md space-y-5`}>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+        <div className={`bg-white dark:bg-[#0E1132] rounded-3xl border-2 ${cardAccent.cardBorder} p-6 sm:p-8 shadow-md space-y-5`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-white/10">
             <div className="flex items-center gap-3">
               <div className={`w-10 h-10 rounded-xl ${cardAccent.iconBg} text-white flex items-center justify-center shrink-0`}>
                 <Award className="w-5 h-5" />
@@ -374,7 +400,7 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
                     : 'Official Certificate Attached'}
                   {tpl.showScoreAndGrade ? ` · ${certificate.grade}` : ''}
                 </div>
-                <div className="text-sm font-extrabold text-slate-900">
+                <div className="text-sm font-extrabold text-slate-900 dark:text-white">
                   {tpl.certificateTitle} {tpl.certificateSubtitle || ''}
                 </div>
               </div>
@@ -419,15 +445,15 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
       )}
 
       {/* Confidential Question & Answer Key Protection Notice */}
-      <div className="bg-slate-50 rounded-2xl border border-slate-200/80 p-5 flex items-start gap-3.5">
-        <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+      <div className="bg-slate-50 dark:bg-[#0E1132] rounded-2xl border border-slate-200/80 dark:border-white/10 p-5 flex items-start gap-3.5">
+        <div className="w-9 h-9 rounded-xl bg-slate-900 dark:bg-violet-600/30 text-white dark:text-violet-200 flex items-center justify-center shrink-0">
           <Lock className="w-4 h-4" />
         </div>
         <div className="space-y-1">
-          <div className="text-xs font-extrabold text-slate-900">
+          <div className="text-xs font-extrabold text-slate-900 dark:text-white">
             Examination Questions &amp; Answer Key Protected
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             To prevent question leakage and unfair advantage across student cohorts, individual question prompts and official correct answers are restricted to the Administrator Evaluation Station.
           </p>
         </div>

@@ -2285,7 +2285,7 @@ async function startServer() {
         : 'submitted';
 
     const maxViolations = Number(canonicalState?.settings?.maxViolationsAllowed) || 3;
-    const violationCount = Number(incomingAttempt.violationCount || 0);
+    const violationCount = Math.max(0, Math.floor(Number(incomingAttempt.violationCount) || 0));
     const terminatedByProctoring = Boolean(
       incomingAttempt.terminatedByProctoring ||
         existingAttempt?.terminatedByProctoring ||
@@ -2613,67 +2613,81 @@ async function startServer() {
         disableFontFace: true,
         isEvalSupported: false,
       });
-      const pdfDoc = await loadingTask.promise;
+      let pdfDoc: any = null;
+      try {
+        pdfDoc = await loadingTask.promise;
+        const maxPages = Math.min(Number(pdfDoc.numPages) || 0, 150);
 
-      const pageTexts: string[] = [];
-      for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
-        const page = await pdfDoc.getPage(pageNum);
-        const textContent = await page.getTextContent();
-        const items: any[] = Array.isArray(textContent?.items)
-          ? textContent.items
-          : [];
+        const pageTexts: string[] = [];
+        for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+          const page = await pdfDoc.getPage(pageNum);
+          const textContent = await page.getTextContent();
+          const items: any[] = Array.isArray(textContent?.items)
+            ? textContent.items
+            : [];
 
-        // Group text items by Y coordinate (within 3.5pt tolerance) and sort X left-to-right
-        interface LineBucket {
-          y: number;
-          parts: Array<{ x: number; str: string }>;
-        }
-        const buckets: LineBucket[] = [];
-
-        for (const item of items) {
-          const rawStr = typeof item?.str === 'string' ? item.str : '';
-          if (!rawStr) continue;
-          const transform = Array.isArray(item?.transform)
-            ? item.transform
-            : [1, 0, 0, 1, 0, 0];
-          const x = Number(transform[4]) || 0;
-          const y = Number(transform[5]) || 0;
-
-          let matchedBucket = buckets.find((b) => Math.abs(b.y - y) <= 3.5);
-          if (!matchedBucket) {
-            matchedBucket = { y, parts: [] };
-            buckets.push(matchedBucket);
+          // Group text items by Y coordinate (within 3.5pt tolerance) and sort X left-to-right
+          interface LineBucket {
+            y: number;
+            parts: Array<{ x: number; str: string }>;
           }
-          matchedBucket.parts.push({ x, str: rawStr });
-        }
+          const buckets: LineBucket[] = [];
 
-        // Sort buckets top-to-bottom (higher Y is higher on PDF page)
-        buckets.sort((a, b) => b.y - a.y);
+          for (const item of items) {
+            const rawStr = typeof item?.str === 'string' ? item.str : '';
+            if (!rawStr) continue;
+            const transform = Array.isArray(item?.transform)
+              ? item.transform
+              : [1, 0, 0, 1, 0, 0];
+            const x = Number(transform[4]) || 0;
+            const y = Number(transform[5]) || 0;
 
-        const lines: string[] = [];
-        for (const bucket of buckets) {
-          bucket.parts.sort((a, b) => a.x - b.x);
-          const lineStr = bucket.parts
-            .map((p) => p.str)
-            .join(' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (lineStr && !isCorruptedMojibakeText(lineStr)) {
-            lines.push(lineStr);
+            let matchedBucket = buckets.find((b) => Math.abs(b.y - y) <= 3.5);
+            if (!matchedBucket) {
+              matchedBucket = { y, parts: [] };
+              buckets.push(matchedBucket);
+            }
+            matchedBucket.parts.push({ x, str: rawStr });
+          }
+
+          // Sort buckets top-to-bottom (higher Y is higher on PDF page)
+          buckets.sort((a, b) => b.y - a.y);
+
+          const lines: string[] = [];
+          for (const bucket of buckets) {
+            bucket.parts.sort((a, b) => a.x - b.x);
+            const lineStr = bucket.parts
+              .map((p) => p.str)
+              .join(' ')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (lineStr && !isCorruptedMojibakeText(lineStr)) {
+              lines.push(lineStr);
+            }
+          }
+
+          if (lines.length > 0) {
+            pageTexts.push(lines.join('\n'));
           }
         }
 
-        if (lines.length > 0) {
-          pageTexts.push(lines.join('\n'));
+        const fullText = pageTexts.join('\n\n').trim();
+        res.json({
+          ok: true,
+          pageCount: pdfDoc.numPages,
+          text: fullText,
+        });
+      } finally {
+        try {
+          if (pdfDoc && typeof pdfDoc.destroy === 'function') {
+            await pdfDoc.destroy();
+          } else if (loadingTask && typeof loadingTask.destroy === 'function') {
+            await loadingTask.destroy();
+          }
+        } catch {
+          // ignore pdf cleanup errors
         }
       }
-
-      const fullText = pageTexts.join('\n\n').trim();
-      res.json({
-        ok: true,
-        pageCount: pdfDoc.numPages,
-        text: fullText,
-      });
     } catch {
       res.status(200).json({
         ok: false,
@@ -3871,13 +3885,16 @@ async function startServer() {
           const preAuthorizedIncomingAttempts: any[] = Array.isArray(incomingState.attempts)
             ? incomingState.attempts.filter((a: any) => {
                 if (String(a?.studentId || '') !== verifiedId) return false;
-                const attId = String(a?.id || '');
-                const examId = String(a?.examId || '');
+                const attId = String(a?.id || '').trim();
+                const examId = String(a?.examId || '').trim();
                 if (!attId || !examId) return false;
-                const alreadyExists = existingAttemptsSnapshot.some(
+                const existingById = existingAttemptsSnapshot.find(
                   (e: any) => String(e?.id || '') === attId
                 );
-                if (alreadyExists) return true;
+                if (existingById) {
+                  // Prevent cross-student attempt IDOR overwrite
+                  return String(existingById?.studentId || '') === verifiedId;
+                }
                 const finishedForExam = existingAttemptsSnapshot.filter(
                   (e: any) =>
                     String(e?.studentId || '') === verifiedId &&
@@ -3901,7 +3918,9 @@ async function startServer() {
               ? await Promise.all(
                   preAuthorizedIncomingAttempts.map((att: any) => {
                     const prev = existingAttemptsSnapshot.find(
-                      (e: any) => String(e?.id || '') === String(att?.id || '')
+                      (e: any) =>
+                        String(e?.id || '') === String(att?.id || '') &&
+                        String(e?.studentId || '') === verifiedId
                     );
                     return gradeStudentAttemptAuthoritatively(
                       {
@@ -3990,6 +4009,9 @@ async function startServer() {
                 (e: any) => String(e?.id || '') === attId
               );
               if (existingCanonical) {
+                if (String(existingCanonical?.studentId || '') !== verifiedId) {
+                  continue;
+                }
                 acceptedAttempts.push({
                   ...att,
                   attemptNumber:
@@ -4125,15 +4147,31 @@ async function startServer() {
             }
           }
 
-          // 3. Allow student to log ONLY their own proctoring violations
+          // 3. Allow student to log ONLY their own proctoring violations (prevent IDOR overwrite)
           if (Array.isArray(incomingState.violations)) {
+            const existingViolations: any[] = Array.isArray(nextState.violations)
+              ? nextState.violations
+              : [];
             const ownViolations = incomingState.violations
-              .filter((v: any) => String(v?.studentId || '') === verifiedId)
+              .filter((v: any) => {
+                if (!v || String(v?.studentId || '') !== verifiedId) return false;
+                const vid = String(v?.id || '').trim();
+                if (!vid || vid.length > 120) return false;
+                const existingV = existingViolations.find(
+                  (ev: any) => String(ev?.id || '') === vid
+                );
+                if (existingV && String(existingV?.studentId || '') !== verifiedId) {
+                  return false;
+                }
+                return true;
+              })
               .map((v: any) => ({
                 ...v,
+                id: sanitizeText(String(v.id), 120),
                 studentId: verifiedId,
                 studentName: canonicalStudent.name,
                 studentRegId: canonicalStudent.studentId,
+                type: sanitizeText(String(v?.type || 'Proctoring Alert'), 120),
                 details: sanitizeText(String(v?.details || ''), 500),
               }));
             if (ownViolations.length > 0) {
@@ -4160,6 +4198,18 @@ async function startServer() {
             const canonicalSubjects: any[] = Array.isArray(nextState.subjects)
               ? nextState.subjects
               : [];
+            const canonicalStudents: any[] = Array.isArray(nextState.students)
+              ? nextState.students
+              : [];
+            const deletedSet = new Set<string>(
+              Array.isArray(nextState.deletedIds) ? nextState.deletedIds : []
+            );
+            const reservedEntityIds = new Set<string>([
+              ...canonicalAttempts.map((a: any) => String(a?.id || '')),
+              ...canonicalExams.map((e: any) => String(e?.id || '')),
+              ...canonicalStudents.map((s: any) => String(s?.id || '')),
+              ...canonicalSubjects.map((s: any) => String(s?.id || '')),
+            ]);
             const maxViolationsAllowed =
               Number(nextState?.settings?.maxViolationsAllowed) || 3;
 
@@ -4167,7 +4217,8 @@ async function startServer() {
               if (!reqItem || String(reqItem?.studentId || '') !== verifiedId) continue;
               const reqId = sanitizeText(String(reqItem?.id || ''), 120).trim();
               const examId = String(reqItem?.examId || '').trim();
-              if (!reqId || !examId) continue;
+              if (!reqId || !examId || !/^[a-zA-Z0-9_-]{4,120}$/.test(reqId)) continue;
+              if (deletedSet.has(reqId) || reservedEntityIds.has(reqId)) continue;
 
               // Never allow student to overwrite an existing retake request record
               if (latestRetakeRequests.some((r: any) => String(r?.id || '') === reqId)) {

@@ -217,10 +217,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         verifiedAt: previewCert.verifiedAt || previewCert.issuedAt,
         institutionName: normalizedCertTpl.institutionName,
       },
-      220,
+      360,
       getCertificateQrThemeColor(normalizedCertTpl.accentTheme)
     ).then((url) => {
       if (active) setPreviewCertQr(url);
+    }).catch(() => {
+      if (active) setPreviewCertQr('');
     });
     return () => {
       active = false;

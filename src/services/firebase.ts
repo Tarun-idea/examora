@@ -476,9 +476,16 @@ export async function fetchFirestoreSyncState(): Promise<{ updatedAt: number; st
   return null;
 }
 
+function utf8ByteLength(value: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(value).length;
+  }
+  return value.length;
+}
+
 function buildCompactCloudPayload(stateObj: Record<string, any>): string {
   const firstPass = JSON.stringify(stateObj);
-  if (firstPass.length <= 940000) return firstPass;
+  if (utf8ByteLength(firstPass) <= 940000) return firstPass;
 
   // Compact oversized inline base64 logos or activity logs if payload approaches Firestore's 1MB limit
   const trimmed: Record<string, any> = {
@@ -521,11 +528,12 @@ export async function pushFirestoreSyncStateDetailed(
   }
   try {
     const payloadJson = buildCompactCloudPayload(stateObj);
-    if (payloadJson.length > 940000) {
+    const payloadBytes = utf8ByteLength(payloadJson);
+    if (payloadBytes > 940000) {
       return {
         ok: false,
         reason: 'too-large',
-        errorMessage: `Backup payload (${Math.round(payloadJson.length / 1024)} KB) exceeds the 940 KB single-document Firestore limit. Use JSON Export Backup to save an offline copy.`,
+        errorMessage: `Backup payload (${Math.round(payloadBytes / 1024)} KB) exceeds the 940 KB single-document Firestore limit. Use JSON Export Backup to save an offline copy.`,
         email,
       };
     }
@@ -541,7 +549,7 @@ export async function pushFirestoreSyncStateDetailed(
     return {
       ok: true,
       updatedAt,
-      byteLength: payloadJson.length,
+      byteLength: payloadBytes,
       email,
     };
   } catch (error) {

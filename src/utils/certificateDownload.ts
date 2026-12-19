@@ -3,6 +3,7 @@ import {
   CertificateTemplateConfig,
 } from '../services/examStore.ts';
 import {
+  drawCertificateQrOnContext,
   generateCertificateQrCanvas,
   getCertificateQrThemeColor,
 } from '../services/qrGenerator.ts';
@@ -642,6 +643,8 @@ function renderCertificateToCanvas(
   }
 
   // 10. Optional Score & Remarks (Off by Default; spaced cleanly above signatories)
+  const hasQr = Boolean(template.showQrCode && assets.qrCanvas);
+  const metaMaxWidth = hasQr ? 1040 : 1160;
   ctx.textAlign = 'center';
   if (template.showScoreAndGrade) {
     ctx.fillStyle = typo.headingColor;
@@ -650,7 +653,7 @@ function renderCertificateToCanvas(
       `Verified Score: ${payload.scoreText}   |   Grade: ${payload.grade}`,
       canvas.width / 2,
       Math.min(nextY + 12, 845),
-      1160
+      metaMaxWidth
     );
     nextY = Math.min(nextY + 32, 865);
   }
@@ -663,11 +666,10 @@ function renderCertificateToCanvas(
   if (template.showRemarks && activeRemarks) {
     ctx.fillStyle = theme.textMuted;
     ctx.font = `italic 17px ${typo.fontTheme.italicFont}`;
-    ctx.fillText(`"${activeRemarks}"`, canvas.width / 2, Math.min(nextY + 8, 875), 1160);
+    ctx.fillText(`"${activeRemarks}"`, canvas.width / 2, Math.min(nextY + 8, 875), metaMaxWidth);
   }
 
   // 11. Three Signatory Columns + Non-Overlapping Optional Right Verification QR
-  const hasQr = Boolean(template.showQrCode && assets.qrCanvas);
   const sigY = 920;
   const sigRuleHalfWidth = hasQr ? 120 : 135;
   const cols = hasQr
@@ -731,31 +733,32 @@ function renderCertificateToCanvas(
     }
   }
 
-  // 12. Optional Right Verification QR Badge (Positioned safely clear of Signatory 3 & Serial ID)
+  // 12. Optional Right Verification QR Badge (Crisp integer-pixel modules, clear of Signatory 3 & Serial ID)
   if (hasQr && assets.qrCanvas) {
-    const qrSize = 84;
-    const qrX = canvas.width - 120 - qrSize;
-    const qrY = 896;
+    const qrBadgeSize = 140;
+    const qrInnerPadding = 4;
+    const qrX = canvas.width - 120 - qrBadgeSize;
+    const qrY = 860;
     ctx.fillStyle = '#FFFFFF';
     ctx.strokeStyle = theme.innerBorder;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(qrX, qrY, qrSize, qrSize, 8);
+    ctx.roundRect(qrX, qrY, qrBadgeSize, qrBadgeSize, 8);
     ctx.fill();
     ctx.stroke();
 
-    ctx.drawImage(
+    drawCertificateQrOnContext(
+      ctx,
       assets.qrCanvas,
-      qrX + 5,
-      qrY + 5,
-      qrSize - 10,
-      qrSize - 10
+      qrX + qrInnerPadding,
+      qrY + qrInnerPadding,
+      qrBadgeSize - qrInnerPadding * 2
     );
 
     ctx.textAlign = 'center';
     ctx.fillStyle = theme.textMuted;
-    ctx.font = '700 9.5px "Plus Jakarta Sans", Inter, Arial, sans-serif';
-    ctx.fillText('VERIFY QR', qrX + qrSize / 2, qrY + qrSize + 13);
+    ctx.font = '700 10px "Plus Jakarta Sans", Inter, Arial, sans-serif';
+    ctx.fillText('VERIFY QR', qrX + qrBadgeSize / 2, qrY + qrBadgeSize + 15);
   }
 
   // 13. Balanced Bottom Footer Row (Left: Institution Note, Right: Optional Serial ID)
@@ -857,7 +860,7 @@ export async function downloadAndPrintCertificate(
               institutionName:
                 template.institutionName || 'Panimalar Engineering College',
             },
-            240,
+            132,
             qrColor
           )
         : Promise.resolve(null),
@@ -876,7 +879,7 @@ export async function downloadAndPrintCertificate(
       .replace(/_+/g, '_');
 
     if (format === 'pdf') {
-      const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.96);
+      const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.98);
       const pdfBlob = buildMultiPagePdfFromJpegs(
         [dataUrlToUint8Array(jpegDataUrl)],
         1600,
@@ -1071,7 +1074,7 @@ export async function downloadBatchCertificates(
               institutionName:
                 template.institutionName || 'Panimalar Engineering College',
             },
-            240,
+            132,
             qrColor
           )
         : null;
@@ -1099,7 +1102,7 @@ export async function downloadBatchCertificates(
           qrCanvas,
         }
       );
-      const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.94);
+      const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.97);
       jpegPages.push(dataUrlToUint8Array(jpegDataUrl));
       await new Promise((res) => setTimeout(res, 25));
     }

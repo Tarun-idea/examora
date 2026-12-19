@@ -16,32 +16,38 @@ export interface CertificateQrDataInput {
 }
 
 /**
- * Formats the structured verification payload encoded inside the certificate QR code.
- * Scanning the QR code with any smartphone displays the student's name, ID, section,
- * examination, score, merit grade, issue date, and verification/usage status.
+ * Formats a concise, high-readability verification payload encoded inside the
+ * certificate QR code so the matrix stays compact and reliably scannable on
+ * smartphones both on screen and in printed exports.
  */
 export function buildCertificateQrText(input: CertificateQrDataInput): string {
-  const verifiedTimestamp =
-    input.verifiedAt || new Date().toISOString().replace('T', ' ').slice(0, 19);
-  const statusLabel =
-    input.verificationStatus ||
-    `VERIFIED & ACTIVE CREDENTIAL (Used/Verified: ${verifiedTimestamp})`;
+  const institution = (input.institutionName || 'Panimalar Engineering College').trim();
+  const section = (input.section || 'Section A').trim();
+  const examLine =
+    input.subjectName && input.subjectName.trim() !== input.examTitle.trim()
+      ? `${input.examTitle.trim()} (${input.subjectName.trim()})`
+      : input.examTitle.trim();
+  const statusLabel = (input.verificationStatus || 'VERIFIED & ACTIVE CREDENTIAL').trim();
+  const verifiedDate = input.verifiedAt?.trim();
+  const issuedDate = input.issuedAt.trim();
 
   const lines = [
-    'PANIMALAR ENGINEERING COLLEGE - OFFICIAL CERTIFICATE VERIFICATION',
-    `Institution: ${input.institutionName || 'Panimalar Engineering College'}`,
-    'Department: Department of AI and Data Science',
-    `Certificate Serial: ${input.certificateNumber}`,
-    `Student Name: ${input.studentName}`,
-    `Student ID: ${input.studentRegId}`,
-    `Section: ${input.section || 'Section A'}`,
-    `Examination: ${input.examTitle}${input.subjectName ? ` (${input.subjectName})` : ''}`,
-    `Verified Score: ${input.scoreText}`,
-    `Merit Grade: ${input.grade}`,
-    `Issue Date: ${input.issuedAt}`,
-    `Verification Status: ${statusLabel}`,
+    institution,
+    `Serial: ${input.certificateNumber}`,
+    `Name: ${input.studentName}`,
+    `ID: ${input.studentRegId}`,
+    `Section: ${section}`,
+    `Exam: ${examLine}`,
+    `Score: ${input.scoreText}`,
+    `Grade: ${input.grade}`,
+    `Issued: ${issuedDate}`,
   ];
 
+  if (verifiedDate && verifiedDate !== issuedDate && !statusLabel.includes(verifiedDate)) {
+    lines.push(`Verified: ${verifiedDate}`);
+  }
+
+  lines.push(`Status: ${statusLabel}`);
   return lines.join('\n');
 }
 
@@ -63,8 +69,18 @@ export function getCertificateQrThemeColor(
   }
 }
 
+const QR_ERROR_CORRECTION = 'M' as const;
+const QR_QUIET_ZONE_MODULES = 2;
+
+function computeCrispQrScale(qrText: string, targetPx: number, margin: number): number {
+  const qr = QRCode.create(qrText, { errorCorrectionLevel: QR_ERROR_CORRECTION });
+  const totalModules = qr.modules.size + margin * 2;
+  return Math.max(2, Math.floor(targetPx / totalModules));
+}
+
 /**
  * Generates a Base64 PNG Data URL (`data:image/png;base64,...`) for the student certificate QR code.
+ * Uses an integer pixel scale so every module edge stays sharp without anti-aliasing blur.
  */
 export async function generateCertificateQrBase64(
   input: CertificateQrDataInput,
@@ -72,15 +88,16 @@ export async function generateCertificateQrBase64(
   explicitDarkColor?: string
 ): Promise<string> {
   const qrText = buildCertificateQrText(input);
-  const width = typeof sizeOrColor === 'number' ? sizeOrColor : 240;
+  const targetWidth = typeof sizeOrColor === 'number' ? Math.max(sizeOrColor, 320) : 360;
   const darkColor =
     explicitDarkColor ||
     (typeof sizeOrColor === 'string' ? sizeOrColor : '#064E3B');
+  const scale = computeCrispQrScale(qrText, targetWidth, QR_QUIET_ZONE_MODULES);
 
   return QRCode.toDataURL(qrText, {
-    errorCorrectionLevel: 'M',
-    margin: 1,
-    width,
+    errorCorrectionLevel: QR_ERROR_CORRECTION,
+    margin: QR_QUIET_ZONE_MODULES,
+    scale,
     color: {
       dark: darkColor,
       light: '#FFFFFF',
@@ -94,8 +111,8 @@ export async function generateCertificateQrBase64(
 export const generateCertificateQrDataUrl = generateCertificateQrBase64;
 
 /**
- * Generates an HTMLCanvasElement containing the rendered QR code for drawing onto
- * high-resolution PNG and multi-page PDF certificate exports.
+ * Generates an HTMLCanvasElement containing a crisp, integer-scaled QR code matrix
+ * for drawing onto high-resolution PNG and multi-page PDF certificate exports.
  */
 export async function generateCertificateQrCanvas(
   input: CertificateQrDataInput,
@@ -103,19 +120,49 @@ export async function generateCertificateQrCanvas(
   explicitDarkColor?: string
 ): Promise<HTMLCanvasElement> {
   const qrText = buildCertificateQrText(input);
-  const width = typeof sizeOrColor === 'number' ? sizeOrColor : 240;
+  const targetWidth = typeof sizeOrColor === 'number' ? sizeOrColor : 260;
   const darkColor =
     explicitDarkColor ||
     (typeof sizeOrColor === 'string' ? sizeOrColor : '#064E3B');
+  const scale = computeCrispQrScale(qrText, targetWidth, QR_QUIET_ZONE_MODULES);
   const qrCanvas = document.createElement('canvas');
   await QRCode.toCanvas(qrCanvas, qrText, {
-    errorCorrectionLevel: 'M',
-    margin: 1,
-    width,
+    errorCorrectionLevel: QR_ERROR_CORRECTION,
+    margin: QR_QUIET_ZONE_MODULES,
+    scale,
     color: {
       dark: darkColor,
       light: '#FFFFFF',
     },
   });
   return qrCanvas;
+}
+
+/**
+ * Renders the certificate QR code directly at an exact integer module size centered
+ * inside a rectangular box on an existing 2D canvas context so modules are never blurred
+ * by fractional downsampling in exported PNG or PDF certificates.
+ */
+export function drawCertificateQrOnContext(
+  ctx: CanvasRenderingContext2D,
+  qrCanvas: HTMLCanvasElement,
+  boxX: number,
+  boxY: number,
+  boxSize: number
+): void {
+  const srcW = qrCanvas.width;
+  const srcH = qrCanvas.height;
+  if (srcW <= 0 || srcH <= 0) return;
+
+  // Prefer drawing at exact 1:1 when the source canvas was generated for this box;
+  // otherwise disable smoothing so scaled module edges stay razor sharp.
+  const drawW = srcW <= boxSize ? srcW : boxSize;
+  const drawH = srcH <= boxSize ? srcH : boxSize;
+  const drawX = Math.round(boxX + (boxSize - drawW) / 2);
+  const drawY = Math.round(boxY + (boxSize - drawH) / 2);
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(qrCanvas, drawX, drawY, drawW, drawH);
+  ctx.restore();
 }

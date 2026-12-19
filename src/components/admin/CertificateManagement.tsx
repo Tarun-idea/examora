@@ -529,9 +529,13 @@ export const CertificateManagement: React.FC = () => {
       return;
     }
     let active = true;
-    generateCertificateQrBase64(previewSample, 220, qrThemeColor).then((url) => {
-      if (active) setPreviewQrDataUrl(url);
-    });
+    generateCertificateQrBase64(previewSample, 360, qrThemeColor)
+      .then((url) => {
+        if (active) setPreviewQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setPreviewQrDataUrl('');
+      });
     return () => {
       active = false;
     };
@@ -1969,7 +1973,7 @@ export const CertificateManagement: React.FC = () => {
                 <img
                   src={previewQrDataUrl}
                   alt="Scannable QR Code"
-                  className={`w-36 h-36 rounded-xl border-2 ${previewPalette.qrBorder} bg-white neu-keep-white p-1.5 shrink-0 shadow-xs`}
+                  className={`w-36 h-36 rounded-xl border-2 ${previewPalette.qrBorder} bg-white neu-keep-white p-1.5 shrink-0 shadow-xs [image-rendering:pixelated]`}
                 />
               )}
               <div className="space-y-1.5 text-xs text-slate-700 dark:text-slate-200">
